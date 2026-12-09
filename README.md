@@ -6,9 +6,10 @@ GraphMind is a self-hosted document RAG service backed by Chroma and a Neo4j doc
 
 The default deployment route is [Linux Docker Compose](deploy/docker/README.md),
 using an approved offline Python bundle, retained local models and persistent
-volumes. Container code/configuration is provided; live image build, startup,
-authentication, three-engine answers and restart acceptance remain unverified.
-The existing [native Windows Server](tools/WINDOWS_INSTALLATION.md) and
+volumes. A bounded runtime smoke on one Ubuntu host passed image build, startup,
+authentication, MCP reads, one answer per engine and container restart; see the
+Docker guide for its exact scope and measured latency. It is not production or
+release qualification. The existing [native Windows Server](tools/WINDOWS_INSTALLATION.md) and
 [native Ubuntu](tools/UBUNTU_INSTALLATION.md) installation paths remain available.
 
 ## Current validation boundary
@@ -22,12 +23,22 @@ plus secret scanning; its source and installed-wheel suites passed 149 tests
 with no skips. That refactor added no new live-model or native-service acceptance.
 Optional real-stores CI was skipped on push, not counted as acceptance.
 
+On 2026-10-26 a bounded Linux Docker smoke passed for one one-page PDF and one
+question per engine (details in the [Docker guide](deploy/docker/README.md)).
+Later session/CSRF fixes for long reader requests passed
+[Windows/Ubuntu offline CI and secret scanning](https://github.com/gh-account77783/RAG_metakgp/actions/runs/40317587099)
+at `3deb9a9`; real-stores CI was skipped. Public browser/MCP/mail acceptance
+on a frozen candidate has not been completed.
+
 These are bounded development results, not production/release qualification.
 The last full-corpus five-question answer-quality smoke passed only **1/5**;
-full frozen evaluation and manual factual/citation review remain open. Guided
-installation, full native application services/reboot, resource qualification,
-backup/restore, consolidated security/edge cases and release rights remain
-P7/P8. Windows feasibility did not qualify the complete model/RAG stack.
+passing the frozen accuracy gate is required before release and remains open,
+as does manual factual/citation review. Consolidated public security (including
+abuse/rate limiting), resource qualification, final artifacts, an independent
+operator walkthrough and release rights remain P8. Docker host reboot/autostart,
+update/rollback, backup/restore, off-host recovery and remaining native
+operational requalification are deferred to P9 and are untested. Windows feasibility did not
+qualify the complete model/RAG stack.
 The shared browser/MCP catalogue lists GraphMind, bounded PDF tree navigation
 and local PDF-page visual retrieval. Engines must be explicitly configured and
 indexed before readers can select them. These implementation facts do not

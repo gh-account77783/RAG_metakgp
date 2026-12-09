@@ -191,15 +191,16 @@ this installation's persistent data. Volumes are not backups. Secure backup/
 restore, revocation-safe rollback and host-reboot qualification remain separate
 deferred work. Preserve generated secrets/TLS state alongside their matching data.
 
-## Runtime smoke still required
+## Checking a new installation
 
-Retain image IDs, bundle/model identities and any failed attempts. Build/start
-an isolated stack, verify health and genuine login/MCP access, ingest one owned
-PDF and check all three engine answers/citations/source pages, then perform an
-idle container restart and confirm original bytes and current index heads
-persist. Coarse reader health is not proof that every engine is ready; inspect
-the existing catalogue/status. Keep full quality, stress and recovery deferrals
-separate from this bounded smoke.
+The bounded smoke recorded at the top of this guide is the reference procedure
+for a new candidate. Retain image IDs, bundle/model identities and any failed
+attempts. Verify health and genuine login/MCP access, ingest one owned PDF and
+check all three engine answers/citations/source pages, then perform an idle
+container restart and confirm original bytes and current index heads persist.
+Coarse reader health is not proof that every engine is ready; inspect the
+existing catalogue/status. Keep full quality, stress and recovery work separate
+from this bounded check.
 
 Public abuse/rate-limit and recovery-mailbox qualification remain release work.
 The existing Nginx recovery POST-limit example is not automatically supplied by
