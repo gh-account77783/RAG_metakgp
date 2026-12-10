@@ -26,4 +26,25 @@ export interface Citation {
   source_title?: string;
   page_number?: number;
 }
-export interface Answer { outcome: "answer" | "insufficient_evidence"; answer: string; citations: Citation[] }
+export type Support = "supported" | "unsupported" | "unchecked";
+export interface Sentence { text: string; citation_ids: string[]; support: Support }
+export interface Answer {
+  outcome: "answer" | "insufficient_evidence";
+  answer: string;
+  sentences?: Sentence[];
+  citations: Citation[];
+}
+export interface LibraryDocument {
+  document_id: string;
+  name: string;
+  created_at: string;
+  status: "processing" | "ready" | "failed";
+  error_code: string | null;
+}
+export interface LibraryCollection {
+  collection_id: string;
+  name: string;
+  shared: boolean;
+  documents: LibraryDocument[];
+}
+export interface Library { can_upload: boolean; collections: LibraryCollection[] }

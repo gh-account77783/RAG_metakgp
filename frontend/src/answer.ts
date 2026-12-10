@@ -1,0 +1,29 @@
+import type { Answer, Support } from "./types";
+
+export interface AnswerPart { text: string; support: Support; sources: number[] }
+
+/** The answer's sentences, with each citation as its number in the source list. */
+export function answerParts(answer: Answer): AnswerPart[] {
+  const numbers = new Map(answer.citations.map((citation, index) => [citation.citation_id, index + 1]));
+  return (answer.sentences ?? []).map(sentence => ({
+    text: sentence.text,
+    // Only an explicit verdict counts. Anything else is shown as not checked.
+    support: sentence.support === "supported" || sentence.support === "unsupported" ? sentence.support : "unchecked",
+    sources: sentence.citation_ids.flatMap(identifier => numbers.get(identifier) ?? []),
+  }));
+}
+
+const plural = (count: number) => `${count} ${count === 1 ? "sentence" : "sentences"}`;
+
+/** One plain line on how far to trust the answer, and whether it deserves a warning. */
+export function supportSummary(parts: AnswerPart[]): {text: string; warning: boolean} {
+  const count = (support: Support) => parts.filter(part => part.support === support).length;
+  const unsupported = count("unsupported"), unchecked = count("unchecked");
+  if (!unsupported && !unchecked)
+    return {text: parts.length === 1 ? "The sentence is backed by its sources."
+      : `All ${plural(parts.length)} are backed by their sources.`, warning: false};
+  const found = [count("supported") && `${plural(count("supported"))} backed by sources`,
+    unsupported && `${unsupported} not backed by the cited sources`,
+    unchecked && `${unchecked} not checked`].filter(Boolean);
+  return {text: found.join(" · ") + ".", warning: true};
+}

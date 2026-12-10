@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ApiClient, ApiError, isAuthenticationLoss } from "./api";
+import { DocumentsPage } from "./documents";
 import { AnswerPanel, DocumentPicker, EnginePicker, SourcePanel } from "./components";
 import type { Preview } from "./components";
 import type { Answer, Catalog, Citation, EngineId } from "./types";
@@ -9,7 +10,7 @@ import "./style.css";
 const api = new ApiClient();
 const message = (error: unknown) => error instanceof ApiError ? error.message : "Request failed. Please retry.";
 
-function Reader({email}: {email: string}) {
+function AskPage({active, signedOut, onSignedOut}: {active: boolean; signedOut: boolean; onSignedOut: () => void}) {
   const [catalog, setCatalog] = React.useState<Catalog | null>(null);
   const [engineId, setEngineId] = React.useState<EngineId>("graphmind");
   const [selected, setSelected] = React.useState<string[]>([]);
@@ -17,7 +18,7 @@ function Reader({email}: {email: string}) {
   const [answer, setAnswer] = React.useState<Answer | null>(null);
   const [status, setStatus] = React.useState("Loading documents…");
   const [busy, setBusy] = React.useState(false);
-  const [signedOut, setSignedOut] = React.useState(false);
+  const [seconds, setSeconds] = React.useState(0);
   const [preview, setPreview] = React.useState<Preview | null>(null);
   const [sourceBusy, setSourceBusy] = React.useState(false);
   const work = React.useRef<{id: number; controller?: AbortController}>({id: 0});
@@ -37,27 +38,40 @@ function Reader({email}: {email: string}) {
   }
   function reset() { cancel(); clearSource(); setAnswer(null); }
   function failed(error: unknown) {
-    if (isAuthenticationLoss(error)) { reset(); setSignedOut(true); }
+    if (isAuthenticationLoss(error)) onSignedOut();
     setStatus(message(error));
   }
 
+  // Documents can change on the other page, so look again on every return.
   React.useEffect(() => {
+    if (!active || signedOut) return;
     const controller = new AbortController();
     api.post<Catalog>("/api/catalog", {}, controller.signal).then(value => {
+      const usable = (id: EngineId) => value.engines.some(item => item.engine_id === id && item.implemented && item.available);
+      const ready = (id: EngineId) => value.documents.some(document => document.engines[id].ready);
+      const first = value.engines.find(item => usable(item.engine_id) && ready(item.engine_id)) ??
+        value.engines.find(item => usable(item.engine_id));
+      setEngineId(current => usable(current) && ready(current) ? current : first?.engine_id ?? current);
+      setSelected(current => current.filter(id => value.documents.some(document => document.document_id === id)));
+      if (!catalog) setStatus("Ready");
       setCatalog(value);
-      const initial = value.engines.find(item => item.implemented && item.available &&
-        value.documents.some(document => document.engines[item.engine_id].ready)) ??
-        value.engines.find(item => item.implemented && item.available);
-      if (initial) setEngineId(initial.engine_id);
-      setStatus(value.documents.length ? "Ready" : "No documents are available yet.");
     }).catch(error => { if (!controller.signal.aborted) failed(error); });
-    return () => { controller.abort(); work.current.controller?.abort(); sourceWork.current.controller?.abort();
-      if (sourceWork.current.url) URL.revokeObjectURL(sourceWork.current.url); };
-  }, []);
+    return () => controller.abort();
+  }, [active, signedOut]);
+  // Protected text must not stay on screen once access ends.
+  React.useEffect(() => { if (signedOut) reset(); }, [signedOut]);
+  React.useEffect(() => () => { work.current.controller?.abort(); sourceWork.current.controller?.abort();
+    if (sourceWork.current.url) URL.revokeObjectURL(sourceWork.current.url); }, []);
+  React.useEffect(() => {
+    if (!busy) return;
+    setSeconds(0);
+    const timer = setInterval(() => setSeconds(value => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [busy]);
 
   async function ask(event: React.FormEvent) {
     event.preventDefault();
-    if (!question.trim() || busy || signedOut) return;
+    if (!question.trim() || busy || !canAsk) return;
     reset();
     const controller = new AbortController();
     const id = work.current.id;
@@ -114,17 +128,10 @@ function Reader({email}: {email: string}) {
     } catch (error) { if (!controller.signal.aborted && id === sourceWork.current.id) failed(error); }
   }
 
-  async function logout() {
-    reset();
-    try { await api.post("/logout", {}); location.replace("/"); }
-    catch (error) { setStatus("Sign-out could not be confirmed. Please retry. " + message(error)); }
-  }
   const readyCount = catalog?.documents.filter(item => item.engines[engineId].ready).length ?? 0;
   const canAsk = !!engine?.available && readyCount > 0 && (!engine.requires_document || selected.length === 1) && !signedOut;
-  return <div className="reader-shell"><header className="reader-header"><div><a className="brand" href="/">GraphMind</a>
-    <p className="muted">Your documents, with supporting evidence.</p></div><div className="identity"><span>{email}</span>
-    <button type="button" className="secondary" onClick={() => void logout()}>Sign out</button></div></header>
-    <div className="reader-layout"><nav className="selection-panel" aria-label="Knowledge set">
+  const nothing = !!catalog && !catalog.documents.length;
+  return <div className="reader-layout" hidden={!active}><nav className="selection-panel" aria-label="Search options">
       <EnginePicker engines={catalog?.engines ?? []} value={engineId} onChange={value => {
         reset(); setEngineId(value); setSelected([]); setStatus("Ready");
       }} />
@@ -133,18 +140,48 @@ function Reader({email}: {email: string}) {
       }} />
     </nav><main className="workspace"><form id="ask-form" onSubmit={event => void ask(event)}>
       <label htmlFor="question">Question</label><textarea id="question" maxLength={2000} required value={question}
-        disabled={signedOut} readOnly={busy} onChange={event => setQuestion(event.target.value)} placeholder="What would you like to know?" />
+        disabled={signedOut} readOnly={busy} onChange={event => setQuestion(event.target.value)}
+        onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) void ask(event); }}
+        placeholder="What would you like to know?" />
       <div className="actions"><button type="submit" disabled={!canAsk || busy || !question.trim()}>Ask</button>
         {busy && <button type="button" className="secondary" onClick={() => { cancel(); setStatus("Cancelled"); }}>Cancel</button>}
         <button type="button" className="secondary" onClick={() => { reset(); setQuestion(""); setStatus("Ready"); }}>Clear</button></div>
-    </form><p id="status" className="status" role="status">{status}</p>{signedOut && <a href="/login">Sign in again</a>}
+    </form><p className="status"><span id="status" role="status">{nothing
+        ? "No documents yet. An administrator can add them on the Documents page." : status}</span>
+      {busy && <span aria-hidden="true"> {seconds} s</span>}</p>
       <AnswerPanel answer={answer} onSource={source => void openSource(source)} />
-    </main><SourcePanel preview={preview} loading={sourceBusy} onClose={clearSource} onDownload={() => void download()} /></div>
+    </main><SourcePanel preview={preview} loading={sourceBusy} onClose={clearSource} onDownload={() => void download()} /></div>;
+}
+
+function App({email}: {email: string}) {
+  const [page, setPage] = React.useState<"ask" | "documents">("ask");
+  const [session, setSession] = React.useState<"open" | "closing" | "ended">("open");
+  const [problem, setProblem] = React.useState("");
+
+  async function logout() {
+    setSession("closing"); setProblem("");  // Clears protected text straight away.
+    try { await api.post("/logout", {}); location.replace("/"); }
+    catch (error) {
+      setSession("open");
+      setProblem("Sign-out could not be confirmed. Please retry. " + message(error));
+    }
+  }
+  const tab = (id: "ask" | "documents", text: string) => <button type="button" className="tab"
+    aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>{text}</button>;
+  return <div className="reader-shell"><header className="reader-header"><a className="brand" href="/">GraphMind</a>
+    <nav className="tabs" aria-label="Pages">{tab("ask", "Ask")}{tab("documents", "Documents")}</nav>
+    <div className="identity"><span>{email}</span>
+    <button type="button" className="secondary small" onClick={() => void logout()}>Sign out</button></div></header>
+    {problem && <p className="notice failed" role="alert">{problem}</p>}
+    {session === "ended" && <p className="notice">You are signed out. <a href="/login">Sign in again</a></p>}
+    <AskPage active={page === "ask"} signedOut={session !== "open"} onSignedOut={() => setSession("ended")} />
+    {page === "documents" && session === "open" && <DocumentsPage api={api} message={message}
+      onError={error => { if (isAuthenticationLoss(error)) setSession("ended"); }} />}
   </div>;
 }
 
 const mount = document.getElementById("graphmind-root");
-if (mount) createRoot(mount).render(<Reader email={mount.dataset.email ?? ""} />);
+if (mount) createRoot(mount).render(<App email={mount.dataset.email ?? ""} />);
 const resume = document.getElementById("resume");
 if (resume) void api.refresh().then(() => {
   const target = new URL(resume.dataset.returnTo ?? "/", location.origin);

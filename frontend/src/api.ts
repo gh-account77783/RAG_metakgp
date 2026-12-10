@@ -31,12 +31,15 @@ export class ApiClient {
     this.token = token;
   }
 
-  private send(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  private send(path: string, method: string, body?: unknown, signal?: AbortSignal,
+               extra: Record<string, string> = {}): Promise<Response> {
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error("A same-origin path is required");
     signal?.throwIfAborted();
+    const file = body instanceof Blob;
     return this.fetcher(path, {method, credentials: "same-origin", redirect: "error", signal,
-      headers: method === "POST" ? {"Content-Type": "application/json", "X-GraphMind-CSRF": this.token()} : {},
-      ...(body === undefined ? {} : {body: JSON.stringify(body)})});
+      headers: method === "POST" ? {"Content-Type": file ? "application/octet-stream" : "application/json",
+        "X-GraphMind-CSRF": this.token(), ...extra} : {},
+      ...(body === undefined ? {} : {body: file ? body : JSON.stringify(body)})});
   }
 
   private async error(response: Response): Promise<ApiError> {
@@ -55,8 +58,9 @@ export class ApiClient {
     return this.renewal;
   }
 
-  async request(path: string, method: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
-    let response = await this.send(path, method, body, signal);
+  async request(path: string, method: string, body?: unknown, signal?: AbortSignal,
+                extra?: Record<string, string>): Promise<Response> {
+    let response = await this.send(path, method, body, signal, extra);
     // Only authentication_required is returned before reader/model execution.
     // Never replay revoked, failed or timed-out model work.
     if (response.status === 401 && path !== "/auth/refresh") {
@@ -64,7 +68,7 @@ export class ApiClient {
       if (problem.code === "authentication_required") {
         await this.refresh();
         signal?.throwIfAborted();
-        response = await this.send(path, method, body, signal);
+        response = await this.send(path, method, body, signal, extra);
       }
     }
     if (!response.ok) throw await this.error(response);
@@ -73,5 +77,11 @@ export class ApiClient {
 
   async post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
     return (await this.request(path, "POST", body, signal)).json();
+  }
+
+  /** The name travels in a header, so it stays out of addresses and logs. */
+  async upload<T>(file: File, collectionId: string, signal?: AbortSignal): Promise<T> {
+    return (await this.request(`/api/upload?collection_id=${encodeURIComponent(collectionId)}`, "POST", file, signal,
+      {"X-GraphMind-Filename": encodeURIComponent(file.name)})).json();
   }
 }

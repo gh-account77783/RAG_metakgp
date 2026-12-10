@@ -7,16 +7,18 @@
     "frontend/package-lock.json": "035f903232089dff05a739ee083032dc610f8e35feb05c56fd1a67c8cd393829",
     "frontend/tsconfig.json": "09ebb1ceed436c57d21bd57ea966e2d0065e38d14c0f8aa17011037d4d73097d",
     "frontend/vite.config.mjs": "9091056a6f870d7465efc77940e8616cd75c887fccb884873e3fc790e862919f",
-    "frontend/src/api.ts": "f21d05404533f137594d1b250da5e913157fecaa2ed1c017bf4bd0978159bada",
-    "frontend/src/components.tsx": "01c30e049a7627bdcbed5d49d565ec467c678545f23d43e2e2ade434bdd53fdf",
-    "frontend/src/main.tsx": "1772643bcf7df27a501be845785e983f04363960400d5cb0de0cc1bbbd4b958a",
-    "frontend/src/types.ts": "fe6c01ae20a6aa971b0aedbc89947f725724484ef675799466fb9f60ec911dd4",
-    "frontend/src/style.css": "345f61719a24531cbe81ca759cbb47aa5c9aa3fb82adcd77247a2797e1884ed6",
+    "frontend/src/answer.ts": "d7d30c225cac54465d24730e2d9d3389846c10bdce4b31915ccfa5d8f3b1a9a1",
+    "frontend/src/api.ts": "d0677b85c6dc6f2f53dd4ae2a058933bc6e1d7146b1796ac9f7112898cdc6401",
+    "frontend/src/components.tsx": "723b98e5922ae6c430b3a304b69d7c81022f09495808acdb26559d7db1d0654d",
+    "frontend/src/documents.tsx": "66fb3808a392d6e6a27fcf4d21b94097a7c23af05068ae7809600a1b9c83dc3c",
+    "frontend/src/main.tsx": "f0068643b3fec8ebb9d9d26340b44ae05c313ce0684ebeb0ea59d44c268ca376",
+    "frontend/src/types.ts": "95b5f1dc3655706017c1a63fcd4245f10067581883920bf297c2db32a939a0b2",
+    "frontend/src/style.css": "399a615044b8d9cf6286d71e1ee28e6caead81c43275e956ef9bb7a49b6bf520",
     "frontend/src/assets.d.ts": "35d26ea66c86da9701e4f4b467913481ffeae910761cea34c775c5dacb7f8eaa"
   },
   "assets": {
-    "graphmind.js": "89aa003ccb58378c960f76b3fdf589a747859f41e50a1a7b914105b637897eaa",
-    "graphmind.css": "0bd42ac0124bc74a6dbb075ec8429ccd1e3ba1b1e94b6f6c184952ed38afc7a0",
+    "graphmind.js": "caefb9e24754f87807ce887050cb081970527608a2d4e98cd862d7e494a326a7",
+    "graphmind.css": "ce73d432c0cfe46a8702739bbe2f845e2d4221878e34da4362382b7e76e7fc14",
     "THIRD_PARTY_NOTICES.txt": "5d624f66f40dab3105be29e8de068bafcd3503c387dfdc25ad903f749f27788b"
   },
   "packages": [

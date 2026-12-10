@@ -1,9 +1,11 @@
 import React from "react";
-import type { Answer, Catalog, Citation, Engine, EngineId, SourceDocument } from "./types";
+import { answerParts, supportSummary } from "./answer";
+import type { Answer, Citation, Engine, EngineId, SourceDocument } from "./types";
 
 export function EnginePicker({engines, value, onChange}: {
   engines: Engine[]; value: EngineId; onChange: (value: EngineId) => void;
 }) {
+  if (engines.filter(engine => engine.configured).length < 2) return null;
   return <label>Retrieval method<select value={value} onChange={event => onChange(event.target.value as EngineId)}>
     {engines.map(engine => <option key={engine.engine_id} value={engine.engine_id}
       disabled={!engine.implemented || !engine.available}>
@@ -19,8 +21,8 @@ export function DocumentPicker({documents, engine, selected, onChange}: {
   const visible = documents.filter(document => document.display_name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
   const key = engine?.engine_id ?? "graphmind";
   return <section className="documents" aria-label="Document selection">
-    <div className="section-heading"><h2>Documents</h2><span>{documents.filter(document => document.engines[key].ready).length} ready</span></div>
-    <p className="muted">{engine?.requires_document ? "Choose one ready PDF." : "Choose up to 16 documents, or search all ready documents."}</p>
+    <div className="section-heading"><h2>Search in</h2><span>{documents.filter(document => document.engines[key].ready).length} ready</span></div>
+    <p className="muted">{engine?.requires_document ? "Choose one ready PDF." : selected.length ? `Only the ${selected.length} chosen below (up to 16).` : "All ready documents. Choose some to narrow the search."}</p>
     <input aria-label="Filter documents" type="search" placeholder="Find a document" value={filter}
       onChange={event => setFilter(event.target.value)} />
     <div className="document-list">
@@ -30,7 +32,7 @@ export function DocumentPicker({documents, engine, selected, onChange}: {
           onChange={event => onChange(engine?.max_documents === 1 ? [document.document_id]
             : event.target.checked ? [...selected, document.document_id].slice(0, 16)
             : selected.filter(identifier => identifier !== document.document_id))} />
-        <span>{document.display_name}<small>{document.engines[key].state.replaceAll("_", " ")}</small></span>
+        <span>{document.display_name}{!document.engines[key].ready && <small>{document.engines[key].state.replaceAll("_", " ")}</small>}</span>
       </label>)}
       {!visible.length && <p className="muted">No matching documents.</p>}
     </div>
@@ -38,11 +40,23 @@ export function DocumentPicker({documents, engine, selected, onChange}: {
   </section>;
 }
 
+const LABELS = {supported: "Backed by its sources", unsupported: "Not backed by the cited sources", unchecked: "Not checked"};
+
 export function AnswerPanel({answer, onSource}: {answer: Answer | null; onSource: (source: Citation) => void}) {
-  if (!answer) return <section className="empty-state"><h2>Ask your knowledge set</h2>
-    <p>Choose a retrieval method and ask a question. Answers include supporting sources.</p></section>;
-  return <section className="answer-panel" aria-label="Answer"><h2>{answer.outcome === "answer" ? "Answer" : "No supported answer"}</h2>
-    <div className="answer-text">{answer.answer}</div>
+  if (!answer) return <section className="empty-state"><h2>Ask your documents</h2>
+    <p>Every answer shows its sources, and each sentence is checked against them.</p></section>;
+  if (answer.outcome !== "answer") return <section className="answer-panel" aria-label="Answer">
+    <h2>No supported answer</h2><p>{answer.answer}</p></section>;
+  const parts = answerParts(answer);
+  const summary = supportSummary(parts);
+  const opener = (number: number) => <button key={number} type="button" className="cite"
+    aria-label={`Open source ${number}`} onClick={() => onSource(answer.citations[number - 1])}>{number}</button>;
+  return <section className="answer-panel" aria-label="Answer"><h2>Answer</h2>
+    <div className="answer-text">{parts.length ? parts.map((part, index) => <React.Fragment key={index}>
+      <span className={`sentence ${part.support}`} title={LABELS[part.support]}>{part.text}{part.support !== "supported" &&
+        <span className="visually-hidden"> ({LABELS[part.support]})</span>}</span>{part.sources.map(opener)}{" "}
+    </React.Fragment>) : answer.answer}</div>
+    {parts.length > 0 && <p className={summary.warning ? "check warning" : "check"}>{summary.text}</p>}
     {!!answer.citations.length && <><h3>Sources</h3><ol className="citations">{answer.citations.map(source =>
       <li key={source.citation_id}><button type="button" className="source-link" onClick={() => onSource(source)}>
         {source.source_title || source.display_name} · {source.locator}</button><p>{source.excerpt}</p></li>)}</ol></>}
