@@ -5,6 +5,10 @@ class GraphMindError(Exception):
     code = "graphmind_error"
 
 
+class RateLimitedError(GraphMindError):
+    code = "rate_limited"
+
+
 class ConfigurationError(GraphMindError):
     code = "configuration_error"
 

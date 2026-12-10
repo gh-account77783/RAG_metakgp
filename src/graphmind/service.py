@@ -15,6 +15,7 @@ from .files import FileStore, PrivateFileStore
 from .ingestion import IngestionService
 from .jobs import DurableJobExecutor
 from .metadata import MetadataStore
+from .shared_state import AnswerCache, connect
 from .sources import SourceService
 from .storage_budget import storage_readiness
 from .rag.components.indexes import IndexRepository
@@ -173,9 +174,12 @@ class GraphMindApplication:
             artifacts=self.artifacts,
             failure_injector=failure_injector,
         )
+        self.redis = connect(settings)
+        self.cache = (AnswerCache(self.redis, settings.answer_cache_seconds)
+                      if self.redis is not None and settings.answer_cache_seconds else None)
         self.jobs = DurableJobExecutor(
             self.metadata,
-            self.ingestion.process_job,
+            self._process_job,
             lease_seconds=settings.job_lease_seconds,
         )
         self.retrieval = RetrievalService(
@@ -279,6 +283,11 @@ class GraphMindApplication:
         return (storage_readiness(self.settings), self.files.readiness(),
                 *(status for group in self.engine_readiness().values() for status in group))
 
+    def _process_job(self, job) -> None:
+        self.ingestion.process_job(job)
+        if self.cache is not None:  # Remembered answers may quote what has just changed or gone.
+            self.cache.clear()
+
     def audit_manifest(self) -> AdapterStatus:
         try:
             if self.tree is not None:
@@ -323,6 +332,8 @@ class GraphMindApplication:
             return AdapterStatus("active-manifest", False, f"unavailable: {type(exc).__name__}")
 
     def close(self) -> None:
+        if self.redis is not None:
+            self.redis.close()
         if self.hybrid is not None:
             self.hybrid.vector.close()
         self.graph.close()

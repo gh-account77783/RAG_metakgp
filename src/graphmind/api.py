@@ -21,6 +21,7 @@ from .errors import (
 from .identity import IdentityAuthority, IdentityPrincipal
 from .library import DocumentLibrary, job_view
 from .reader import ReaderService
+from .shared_state import RateLimit
 
 API_PREFIX = "/v1"
 DEFAULT_COLLECTION = "default"
@@ -38,6 +39,7 @@ _STATUS = {
     "invalid_path": 422, "empty_document": 422, "document_encoding_error": 422, "document_parse_error": 422,
     "encrypted_document": 422, "ocr_required": 422, "parser_limit": 422, "parser_timeout": 422,
     "invalid_request": 422, "query_budget_exceeded": 422,
+    "rate_limited": 429,
     "invalid_provider_response": 502, "invalid_embedding_response": 502,
     "provider_timeout": 504,
 }
@@ -45,16 +47,16 @@ _STATUS = {
 _SAFE_MESSAGES = {
     "authorization_denied", "document_not_found", "collection_not_found", "job_not_found", "collection_conflict",
     "document_too_large", "unsupported_file", "invalid_path", "empty_document", "document_encoding_error",
-    "encrypted_document", "ocr_required", "parser_limit", "parser_timeout",
+    "encrypted_document", "ocr_required", "parser_limit", "parser_timeout", "rate_limited",
 }
 
 
-def error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
+def error(status: int, code: str, message: str, *, wait: int = 5, **extra: Any) -> JSONResponse:
     headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
     if status == 401:
         headers["WWW-Authenticate"] = "Bearer"
-    if status == 503:
-        headers["Retry-After"] = "5"
+    if status in {429, 503}:
+        headers["Retry-After"] = str(wait)
     return JSONResponse({"error": {"code": code, "message": message, **extra}}, status_code=status, headers=headers)
 
 
@@ -89,6 +91,7 @@ _ERRORS: dict[int | str, dict[str, Any]] = {
     413: {"model": ErrorReply, "description": "Too large"},
     415: {"model": ErrorReply, "description": "Unsupported file type"},
     422: {"model": ErrorReply, "description": "Not valid"},
+    429: {"model": ErrorReply, "description": "Too many requests; wait and try again"},
     502: {"model": ErrorReply, "description": "A service behind the API replied badly; try again"},
     503: {"model": ErrorReply, "description": "A service behind the API is unavailable; try again"},
     504: {"model": ErrorReply, "description": "A service behind the API was too slow; try again"},
@@ -189,8 +192,8 @@ class ApiBoundary:
     withholds that answer. Bodies are bounded while they stream in.
     """
 
-    def __init__(self, app: Any, authority: IdentityAuthority, settings: Settings) -> None:
-        self.app, self.authority, self.settings = app, authority, settings
+    def __init__(self, app: Any, authority: IdentityAuthority, settings: Settings, limit: RateLimit) -> None:
+        self.app, self.authority, self.settings, self.limit = app, authority, settings, limit
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["path"] in PUBLIC_PATHS:
@@ -203,6 +206,9 @@ class ApiBoundary:
             return await error(503, "identity_unavailable", "Sign-in is temporarily unavailable")(scope, receive, send)
         if principal is None:
             return await error(401, "authentication_required", "A valid access token is required")(scope, receive, send)
+        wait = await asyncio.to_thread(self.limit.wait, principal.subject)
+        if wait:
+            return await error(429, "rate_limited", "Too many requests; try again soon", wait=wait)(scope, receive, send)
         scope.setdefault("state", {})["principal"] = principal
 
         uploading = scope["method"] == "POST" and scope["path"] == API_PREFIX + "/documents"
@@ -258,7 +264,7 @@ class ApiBoundary:
 
 
 def create_api(settings: Settings, library: DocumentLibrary, reader: ReaderService, authority: IdentityAuthority,
-               run: Any) -> ApiBoundary:
+               run: Any, limit: RateLimit) -> ApiBoundary:
     """Build the API. ``run`` executes blocking work within the server's capacity."""
     metadata = library.metadata
     api = FastAPI(title="GraphMind", version="1", docs_url=None, redoc_url=None, responses=_ERRORS,
@@ -371,4 +377,4 @@ def create_api(settings: Settings, library: DocumentLibrary, reader: ReaderServi
         reader.validate_result(result, access=access)
         return result
 
-    return ApiBoundary(api, authority, settings)
+    return ApiBoundary(api, authority, settings, limit)

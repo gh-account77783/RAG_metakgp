@@ -310,6 +310,8 @@ def main(argv: list[str] | None = None) -> None:
                 raise GraphMindError("The server runtime is not installed") from exc
             with GraphMindApplication(settings) as product_application:
                 _, asgi = create_product_server(settings, product_application)
+                if settings.metrics_port:
+                    asgi.metrics.serve(settings.metrics_port)
                 uvicorn.run(
                     asgi,
                     host=args.host,

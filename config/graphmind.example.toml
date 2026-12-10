@@ -76,6 +76,12 @@ browser_cookie_secure = true
 browser_max_request_bytes = 16384
 browser_max_fetch_chars = 24000
 
+# Optional Redis: remembers answers to repeated questions and shares request limits.
+redis_url = "" # For example redis://127.0.0.1:6379/0; its password is GRAPHMIND_REDIS_PASSWORD.
+answer_cache_seconds = 3600 # 0 remembers no answers.
+caller_requests_per_minute = 300 # For each app and person; 0 means unlimited.
+metrics_port = 0 # Prometheus figures, on this computer only; 0 means off.
+
 # Keep these values in a private dotenv or service-secret store, not this file:
 # GRAPHMIND_IDENTITY_BROWSER_CLIENT_SECRET
 # GRAPHMIND_IDENTITY_RESOURCE_CLIENT_SECRET

@@ -30,7 +30,7 @@ from .api import API_PREFIX, create_api, error as api_error, problem
 from .config import Settings
 from .errors import (
     AuthorizationDeniedError, DocumentNotFoundError, DocumentTooLargeError, GraphMindError, IdentityError,
-    IdentityGrantRejectedError, IdentityResponseError, QueryCapacityError, RetryableQueryError,
+    IdentityGrantRejectedError, IdentityResponseError, QueryCapacityError, RateLimitedError, RetryableQueryError,
 )
 from .identity import (
     FlowCookieSigner,
@@ -40,7 +40,9 @@ from .identity import (
     new_browser_flow,
 )
 from .library import DocumentLibrary
+from .metrics import Metrics
 from .reader import ReaderService
+from .shared_state import RateLimit
 from .web.assets import CSS, JAVASCRIPT, NOTICES
 
 
@@ -97,9 +99,10 @@ def _route_name(path: str) -> str:
 class ProductBoundary:
     """Handle identity outages before SDK auth and emit query-free access records."""
 
-    def __init__(self, app: Any, verifier: GraphMindTokenVerifier) -> None:
+    def __init__(self, app: Any, verifier: GraphMindTokenVerifier, metrics: Metrics) -> None:
         self.app = app
         self.verifier = verifier
+        self.metrics = metrics
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -111,6 +114,7 @@ class ProductBoundary:
                 method = scope.get("method", "")
                 method = method if method in {"GET", "POST", "DELETE", "PUT", "PATCH", "OPTIONS", "HEAD"} else "OTHER"
                 logging.getLogger("graphmind.access").info("%s %s %d", method, route, message["status"])
+                self.metrics.requests.labels(route, method, message["status"]).inc()
             await send(message)
 
         header = next((value.decode("latin-1") for key, value in scope.get("headers", [])
@@ -403,8 +407,10 @@ def create_product_server(
     settings.validate(require_identity_secrets=True)
     selected_authority = authority or KeycloakAuthority(settings)
     verifier = GraphMindTokenVerifier(selected_authority, settings)
-    reader = ReaderService(application, max_fetch_chars=settings.browser_max_fetch_chars)
     library = DocumentLibrary(application)
+    metrics = Metrics(library)
+    reader = ReaderService(application, max_fetch_chars=settings.browser_max_fetch_chars, metrics=metrics)
+    limit = RateLimit(settings.caller_requests_per_minute, getattr(application, "redis", None))
     offload_slots = threading.BoundedSemaphore(settings.max_concurrent_queries + settings.max_queued_queries)
 
     async def reader_work(function, *args, request: Request | None = None, **kwargs):
@@ -460,6 +466,10 @@ def create_product_server(
         ),
     )
 
+    async def count_request(principal: IdentityPrincipal) -> None:
+        if await asyncio.to_thread(limit.wait, principal.subject):
+            raise RateLimitedError("Too many requests; try again soon")
+
     async def mcp_token() -> tuple[str, IdentityPrincipal]:
         access = get_access_token()
         if access is None:
@@ -470,6 +480,10 @@ def create_product_server(
             raise ToolError("identity_unavailable") from exc
         if principal is None:
             raise ToolError("authorization_denied")
+        try:
+            await count_request(principal)
+        except RateLimitedError as exc:
+            raise ToolError(exc.code) from exc
         return access.token, principal
 
     def access(principal: IdentityPrincipal) -> Access:
@@ -685,8 +699,9 @@ def create_product_server(
             authenticated = await _browser_principal(request, selected_authority)
             if authenticated is None:
                 return _error(401, "authentication_required", "Sign in again")
-            payload = await _request_json(request, settings) if json_body else {}
             token, principal = authenticated
+            await count_request(principal)
+            payload = await _request_json(request, settings) if json_body else {}
             allowed = access(principal)
             result = await operation(payload, allowed)
             failure, renewed_tokens = await _authorize_browser_result(
@@ -779,6 +794,7 @@ def create_product_server(
                     return _resume_page(request, settings)
                 return _error(401, "authentication_required", "Sign in again")
             token, principal = authenticated
+            await count_request(principal)
             allowed = access(principal)
             result = await reader_work(
                 reader.fetch_document,
@@ -815,6 +831,7 @@ def create_product_server(
             if authenticated is None:
                 return _error(401, "authentication_required", "Sign in again")
             token, principal = authenticated
+            await count_request(principal)
             allowed = access(principal)
             result = await reader_work(reader.fetch_asset, request.path_params["document_id"], access=allowed,
                 version_id=request.query_params.get("version_id"), page_number=page_number, request=request)
@@ -895,5 +912,5 @@ def create_product_server(
         max_request_body_size=settings.browser_max_request_bytes,
         transport_security=_transport_security(settings),
     )
-    app.mount(API_PREFIX, create_api(settings, library, reader, selected_authority, reader_work))
-    return server, ProductBoundary(app, verifier)
+    app.mount(API_PREFIX, create_api(settings, library, reader, selected_authority, reader_work, limit))
+    return server, ProductBoundary(app, verifier, metrics)

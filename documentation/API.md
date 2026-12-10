@@ -74,6 +74,10 @@ question. Each sentence carries one label:
 
 The check is made by a model and can be wrong in either direction.
 
+Asking exactly the same question again within an hour may return the same answer
+at once, with `"cached": true` in `verification`. A changed document is never
+answered from memory.
+
 ## Errors
 
 Every error looks like `{"error": {"code": "document_not_found", "message": "..."}}`.
@@ -85,4 +89,5 @@ Every error looks like `{"error": {"code": "document_not_found", "message": "...
 | 404 | Missing, **or not yours**; the two look the same |
 | 409 | Busy or just changed; try again |
 | 413, 415, 422 | Too large, wrong type, or not valid |
+| 429 | Too many requests; wait for `Retry-After`. Each app may make 300 a minute unless the operator changes it |
 | 502, 503, 504 | A service behind the API failed; wait for `Retry-After` and try again |

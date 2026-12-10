@@ -100,6 +100,11 @@ _ENV_KEYS = {
     "GRAPHMIND_BROWSER_COOKIE_SECURE": "browser_cookie_secure",
     "GRAPHMIND_BROWSER_MAX_REQUEST_BYTES": "browser_max_request_bytes",
     "GRAPHMIND_BROWSER_MAX_FETCH_CHARS": "browser_max_fetch_chars",
+    "GRAPHMIND_REDIS_URL": "redis_url",
+    "GRAPHMIND_REDIS_PASSWORD": "redis_password",
+    "GRAPHMIND_ANSWER_CACHE_SECONDS": "answer_cache_seconds",
+    "GRAPHMIND_CALLER_REQUESTS_PER_MINUTE": "caller_requests_per_minute",
+    "GRAPHMIND_METRICS_PORT": "metrics_port",
 }
 
 
@@ -240,6 +245,11 @@ class Settings:
     browser_cookie_secure: bool = True
     browser_max_request_bytes: int = 16_384
     browser_max_fetch_chars: int = 24_000
+    redis_url: str = ""  # Optional; without it nothing is remembered and limits are counted in-process.
+    redis_password: str = field(default="", repr=False)
+    answer_cache_seconds: int = 3600  # How long Redis keeps an answer; 0 remembers none.
+    caller_requests_per_minute: int = 300  # For each app and person; 0 means unlimited.
+    metrics_port: int = 0  # Prometheus figures, on this computer only; 0 means off.
 
     @property
     def sqlite_path(self) -> Path:
@@ -349,6 +359,9 @@ class Settings:
             "identity_http_timeout_seconds",
             "browser_max_request_bytes",
             "browser_max_fetch_chars",
+            "answer_cache_seconds",
+            "caller_requests_per_minute",
+            "metrics_port",
         ):
             try:
                 values[key] = int(values[key])
@@ -416,6 +429,14 @@ class Settings:
             if (not service.hostname or service.username or service.query or service.fragment
                     or service.scheme not in ({"http", "https"} if loopback else {"https"})):
                 raise ConfigurationError("openai_base_url must be a plain HTTPS address, or HTTP on this computer")
+        if self.redis_url:
+            service = urlparse(self.redis_url)
+            if service.scheme not in {"redis", "rediss"} or not service.hostname or "@" in self.redis_url:
+                raise ConfigurationError("redis_url must look like redis://127.0.0.1:6379/0, without a password")
+        if self.answer_cache_seconds < 0 or self.caller_requests_per_minute < 0:
+            raise ConfigurationError("answer_cache_seconds and caller_requests_per_minute cannot be negative")
+        if not 0 <= self.metrics_port <= 65_535:
+            raise ConfigurationError("metrics_port must be between 0 and 65535")
         if self.openai_requests_per_minute < 0:
             raise ConfigurationError("openai_requests_per_minute cannot be negative")
         if not self.embedding_model.strip() or not self.embedding_model_id.strip():
@@ -696,4 +717,9 @@ class Settings:
             "browser_cookie_secure": self.browser_cookie_secure,
             "browser_max_request_bytes": self.browser_max_request_bytes,
             "browser_max_fetch_chars": self.browser_max_fetch_chars,
+            "redis_url": self.redis_url,
+            "redis_password": "<configured>" if self.redis_password else "<missing>",
+            "answer_cache_seconds": self.answer_cache_seconds,
+            "caller_requests_per_minute": self.caller_requests_per_minute,
+            "metrics_port": self.metrics_port,
         }

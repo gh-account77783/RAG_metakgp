@@ -2,19 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import threading
+import time
+import uuid
 from contextlib import closing
 from typing import Any
 
 from .access import Access
-from .errors import DocumentNotFoundError, ReaderQueryError
+from .errors import DocumentNotFoundError, GraphMindError, ReaderQueryError
 from .rag.components.contracts import Outcome, QueryContext
 from .sources import SourceService
 
 
 class ReaderService:
-    def __init__(self, application: Any, *, max_fetch_chars: int = 24_000) -> None:
+    def __init__(self, application: Any, *, max_fetch_chars: int = 24_000, metrics: Any = None) -> None:
         self.application = application
+        self.metrics = metrics
+        self.cache = getattr(application, "cache", None)
+        if self.cache is not None:
+            self._configuration = json.dumps(application.settings.diagnostics(), sort_keys=True, default=str)
         self.max_fetch_chars = max_fetch_chars
         self.sources = getattr(application, "sources", None) or SourceService(application.metadata)
 
@@ -47,12 +55,56 @@ class ReaderService:
     def ask(self, question: str, *, access: Access, cancel_event: threading.Event | None = None,
             engine_id: str = "graphmind", document_ids: tuple[str, ...] = (),
             remove_unsupported: bool = False) -> dict[str, Any]:
+        context = self._context(engine_id, document_ids, access)
+        started = time.perf_counter()
+        key = self._cache_key(question, context, remove_unsupported) if self.cache is not None else ""
+        if key and (remembered := self._remembered(key, access)) is not None:
+            if self.metrics is not None:
+                self.metrics.remembered_answer(remembered)
+            return remembered
         options = {"remove_unsupported": True} if remove_unsupported else {}
-        result = self.application.answers.query(
-            question, cancel_event=cancel_event, context=self._context(engine_id, document_ids, access), **options)
-        if result.outcome is Outcome.ERROR:
-            raise ReaderQueryError(str(result.verification.get("error_code", "query_failed")))
-        return result.as_dict()
+        try:
+            result = self.application.answers.query(question, cancel_event=cancel_event, context=context, **options)
+            if result.outcome is Outcome.ERROR:
+                raise ReaderQueryError(str(result.verification.get("error_code", "query_failed")))
+        except GraphMindError:
+            if self.metrics is not None:
+                self.metrics.failed()
+            raise
+        answer = result.as_dict()
+        if self.metrics is not None:
+            self.metrics.answered(answer, time.perf_counter() - started)
+        # An answer whose check could not finish may do better next time.
+        if key and answer["verification"].get("sentence_check", "off") in {"complete", "off"}:
+            self.cache.put(key, answer)
+            try:  # A document may have gone, and the memory been cleared, just before that.
+                self.validate_result(answer, access=access)
+            except GraphMindError:
+                self.cache.drop(key)
+                raise
+        return answer
+
+    def _cache_key(self, question: str, context: QueryContext, remove_unsupported: bool) -> str:
+        """Everything that could change the answer, so that nothing else can share its name."""
+        scope = context.collection_ids
+        indexes = self.application.indexes.current(context.engine_id, collection_ids=scope)
+        parts = [question.strip(), context.engine_id, sorted(context.document_ids),
+                 None if scope is None else sorted(scope), remove_unsupported, self._configuration,
+                 [[item.source_version_id, item.index_id] for item in indexes]]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+    def _remembered(self, key: str, access: Access) -> dict[str, Any] | None:
+        started = time.perf_counter()
+        answer = self.cache.get(key)
+        try:
+            if answer is None:
+                return None
+            self.validate_result(answer, access=access)
+            return {**answer, "request_id": str(uuid.uuid4()), "verification": {
+                **answer["verification"], "cached": True, "provider_calls": 0,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 3)}}
+        except (GraphMindError, KeyError, TypeError):
+            return None
 
     def validate_result(self, result: dict[str, Any], *, access: Access) -> None:
         """Run again after asynchronous authorization checks, before delivery."""

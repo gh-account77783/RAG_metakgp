@@ -33,7 +33,7 @@ class HttpsCliTests(unittest.TestCase):
             for private in (str(key),str(cert),'private test marker'):self.assertNotIn(private,output.getvalue())
 
     def test_direct_https_and_proxy_modes_delegate_to_the_same_server(self):
-        settings=Mock(public_base_url='https://localhost')
+        settings=Mock(public_base_url='https://localhost',metrics_port=0)
         for tls in ([],['--ssl-certfile','cert.pem','--ssl-keyfile','key.pem']):
             with self.subTest(tls=tls),patch.object(cli,'_settings',return_value=settings),patch.object(
                     cli,'GraphMindApplication'),patch('graphmind.product_server.create_product_server',return_value=(None,'shared-asgi')),patch(
