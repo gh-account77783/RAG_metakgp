@@ -52,16 +52,21 @@ waiting state and service errors are never labelled successful abstention.
 | `GET /auth/callback` | GraphMind | Checks signed state and ID-token nonce, exchanges the code, and sets cookies. |
 | `POST /auth/refresh`, `POST /logout` | GraphMind → Keycloak | Requires Origin+CSRF; rotates or revokes credentials. |
 | `POST /api/search`, `POST /api/ask` | GraphMind | Requires a current verified active account. |
-| `/v1/*` | GraphMind | App API: needs a bearer token, checked before the body is read and again before the response. Uploading and deleting need `graphmind:write`, which only apps hold. |
+| `POST /api/documents` | GraphMind | Lists the documents this person may see. Requires Origin+CSRF, like every `/api` route. |
+| `POST /api/upload`, `POST /api/documents/delete` | GraphMind | Administrators only. The size limit applies while the file streams in. |
+| `/v1/*` | GraphMind | App API: needs a bearer token, checked before the body is read and again before the response. |
 | `GET /documents/{opaque-id}` | GraphMind | Returns active-version plain text, or renewal UI before any content when access expired. |
 | `GET /health/live`, `GET /health/ready` | GraphMind | Returns coarse status without secrets or document details. |
 | `POST/GET/DELETE /mcp` | MCP SDK | OAuth-protected Streamable HTTP; request bodies are bounded. |
 | `GET /.well-known/oauth-protected-resource/mcp` | MCP SDK | RFC 9728 resource metadata for OAuth discovery. |
 | Keycloak realm OIDC endpoints | Keycloak | Login, registration, verification, Google broker, tokens, and revocation. |
 
-Browser and MCP routes cannot import documents. No route can change configuration,
-manage accounts, or address a filesystem path or arbitrary URL; those remain
-host-local CLI operations.
+Adding and deleting documents needs `graphmind:write`. Apps hold it for their own
+collections. The web sign-in carries it too, but it only has an effect for an
+administrator; an ordinary person can never write. MCP sign-ins do not carry it,
+so MCP routes cannot import or delete documents, whoever signs in. No route can
+change configuration, manage accounts, or address a filesystem path or arbitrary
+URL; those remain host-local CLI operations.
 
 ## MCP contracts
 

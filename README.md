@@ -32,6 +32,11 @@ python3 -m venv ~/graphmind-client
 ~/graphmind-client/bin/python examples/ask_folder.py ~/demo-app.json ~/my-documents
 ```
 
+To use the web page instead, create an account with
+`~/graphmind/gm admin accounts create you@example.com --admin`, sign in at
+<http://localhost:8000> with the one-time password it prints, add files on the
+**Documents** page, and ask.
+
 Under WSL, keep an Ubuntu window open: Windows stops Ubuntu, and the server in
 it, when no window is open. Stop the server yourself with `~/graphmind/gm down`;
 your documents stay. To build your own app,

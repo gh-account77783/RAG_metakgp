@@ -57,8 +57,9 @@ gm admin accounts create me@example.com --admin        # prints a one-time passw
 gm admin apps disable invoices                         # ends its access at once
 ```
 
-An app sees only its own documents. A person sees only documents added by the
-operator, and an administrator sees everything. An MCP client has the rights of
+An app sees only its own documents. A person sees only the shared documents, and
+an administrator sees everything. After signing in on the web, administrators add
+and delete documents on the **Documents** page. An MCP client has the rights of
 whoever signed in. See [authentication and MCP](../../documentation/AUTH_AND_MCP.md).
 
 See the [API guide](../../documentation/API.md) and the
