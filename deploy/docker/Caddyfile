@@ -7,13 +7,13 @@
     }
 }
 
-https://{$READER_HOST} {
+{$READER_URL} {
     @private path /health /health/*
     respond @private 404
     reverse_proxy 127.0.0.1:18000
 }
 
-https://{$IDENTITY_HOST} {
+{$IDENTITY_URL} {
     # Permit only the shared realm/login resources at the public boundary.
     @realm path /realms/graphmind/* /resources/* /robots.txt
     handle @realm {

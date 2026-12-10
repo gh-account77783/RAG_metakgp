@@ -33,4 +33,4 @@ include tools/docker_configuration.py tools/identity_configuration.py tools/bund
 include deploy/docker/Dockerfile deploy/docker/compose.yaml deploy/docker/Caddyfile
 include deploy/docker/runtime.py deploy/docker/bootstrap_identity.py deploy/docker/healthcheck.py deploy/docker/keycloak-start.sh
 include deploy/docker/profile.example.json deploy/docker/smtp.example.json deploy/docker/README.md
-include deploy/docker/.dockerignore deploy/docker/.gitignore deploy/docker/.gitattributes
+include deploy/docker/Dockerfile.dockerignore deploy/docker/requirements-hosted.txt deploy/docker/requirements-local.txt deploy/docker/.gitignore deploy/docker/.gitattributes

@@ -10,15 +10,12 @@ x-private: &private
     options: {max-size: "10m", max-file: "3"}
 
 x-build: &app-build
-  context: .
-  dockerfile: Dockerfile
+  context: ../..
+  dockerfile: deploy/docker/Dockerfile
   target: application
-  additional_contexts:
-    source: "${GRAPHMIND_SOURCE_CONTEXT:?Prepared public build inputs required}"
-    bundle: "${GRAPHMIND_BUNDLE_DIR:?Approved Linux offline bundle required}"
   args:
     PYTHON_IMAGE: "${GRAPHMIND_PYTHON_IMAGE:-python:3.13.17-slim-bookworm}"
-    BUNDLE_MANIFEST_SHA256: "${GRAPHMIND_BUNDLE_SHA256:?Approved bundle hash required}"
+    GRAPHMIND_REQUIREMENTS: "${GRAPHMIND_REQUIREMENTS:-hosted}"
 
 x-app: &app
   <<: *private
@@ -32,7 +29,7 @@ x-app: &app
   configs:
     - source: reader_settings
       target: /etc/graphmind/reader.toml
-  mem_limit: "${GRAPHMIND_APP_MEMORY:-14g}"
+  mem_limit: "${GRAPHMIND_APP_MEMORY:-2g}"
   cpus: "${GRAPHMIND_APP_CPUS:-4.0}"
   stop_grace_period: 35m
 
@@ -48,7 +45,10 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
-    ports: ["${GRAPHMIND_BIND_IP:-0.0.0.0}:80:80", "${GRAPHMIND_BIND_IP:-0.0.0.0}:443:443"]
+    # Public mode: 80 and 443. Local mode: two ports on this computer only.
+    ports:
+      - "${GRAPHMIND_BIND_IP:?}:${GRAPHMIND_PORT_A:?}:${GRAPHMIND_PORT_A:?}"
+      - "${GRAPHMIND_BIND_IP:?}:${GRAPHMIND_PORT_B:?}:${GRAPHMIND_PORT_B:?}"
     extra_hosts:
       - "${GRAPHMIND_READER_HOST:?Reader hostname required}=127.0.0.1"
       - "${GRAPHMIND_IDENTITY_HOST:?Identity hostname required}=127.0.0.1"
@@ -58,9 +58,10 @@ services:
     <<: *private
     image: "${GRAPHMIND_CADDY_IMAGE:-caddy:2.11.7-alpine}"
     environment:
-      READER_HOST: "${GRAPHMIND_READER_HOST:?}"
-      IDENTITY_HOST: "${GRAPHMIND_IDENTITY_HOST:?}"
-      ACME_EMAIL: "${GRAPHMIND_ACME_EMAIL:?ACME contact required}"
+      READER_URL: "${GRAPHMIND_READER_URL:?}"
+      IDENTITY_URL: "${GRAPHMIND_IDENTITY_URL:?}"
+      # Used only for public certificates; local mode never contacts the issuer.
+      ACME_EMAIL: "${GRAPHMIND_ACME_EMAIL:?}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -107,7 +108,7 @@ services:
       KC_DB_POOL_INITIAL_SIZE: "2"
       KC_DB_POOL_MIN_SIZE: "2"
       KC_DB_POOL_MAX_SIZE: "10"
-      KC_HOSTNAME: "https://${GRAPHMIND_IDENTITY_HOST:?}"
+      KC_HOSTNAME: "${GRAPHMIND_IDENTITY_URL:?}"
       KC_HOSTNAME_STRICT: "true"
       KC_HTTP_ENABLED: "true"
       KC_HTTP_HOST: 127.0.0.1
@@ -162,6 +163,7 @@ services:
 
   ollama:
     <<: *private
+    profiles: [ollama]  # Only when answers come from a model on this machine.
     image: "${GRAPHMIND_OLLAMA_IMAGE:-ollama/ollama:0.34.0}"
     environment:
       OLLAMA_HOST: 127.0.0.1:11434
@@ -229,7 +231,7 @@ services:
       proxy: {condition: service_started}
       identity-setup: {condition: service_completed_successfully}
       neo4j: {condition: service_healthy}
-      ollama: {condition: service_healthy}
+      ollama: {condition: service_healthy, required: false}
       chroma: {condition: service_healthy}
     healthcheck:
       test: [CMD, /opt/graphmind/bin/python, -I, -B, /opt/graphmind-container/healthcheck.py, reader]

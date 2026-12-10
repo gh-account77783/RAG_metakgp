@@ -1,6 +1,5 @@
 """Container deployment contracts; these tests do not run Docker or models."""
 import copy
-import hashlib
 import importlib.util
 import json
 import os
@@ -13,7 +12,7 @@ import yaml
 
 from graphmind.config import Settings
 from tests.support.paths import REPOSITORY
-from tools.docker_configuration import BUILD_INPUTS, prepare, render
+from tools.docker_configuration import prepare, render
 from tools.identity_configuration import render_realm
 
 DEPLOY = REPOSITORY / 'deploy/docker'
@@ -32,42 +31,82 @@ class DockerConfigurationTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         root = Path(self.temporary.name).resolve()
         self.root = root
-        for relative in ('bundle', 'models/ollama', 'models/visual', 'imports'):
-            (root / relative).mkdir(parents=True)
-        manifest = {'target': {'implementation': 'CPython', 'python': '3.13', 'platform': 'linux-x86_64'},
-                    'extras': ['tree', 'visual']}
-        (root / 'bundle/manifest.json').write_text(json.dumps(manifest))
         smtp = {'host': 'smtp.example.test', 'port': '587', 'from': 'sender@example.test',
                 'auth': 'true', 'user': 'sender@example.test', 'password': 'test-smtp-password',
                 'starttls': 'true', 'ssl': 'false'}
         (root / 'smtp.json').write_text(json.dumps(smtp))
+        (root / 'bedrock-key').write_text('fixture-bedrock-key-value\n')
         self.profile = json.loads((DEPLOY / 'profile.example.json').read_text())
-        self.profile.update(bundle_dir=str(root / 'bundle'), models_dir=str(root / 'models'),
-            imports_dir=str(root / 'imports'), smtp_file=str(root / 'smtp.json'),
-            bundle_manifest_sha256=hashlib.sha256((root / 'bundle/manifest.json').read_bytes()).hexdigest(),
+        self.profile.update(bedrock_key_file=str(root / 'bedrock-key'),
             secret_gid=os.getgid() if hasattr(os, 'getgid') and os.getgid() else 1000)
+        self.public = {**self.profile, 'mode': 'public', 'reader_host': 'rag.example.com',
+                       'identity_host': 'auth.example.com', 'acme_email': 'operator@example.com',
+                       'smtp_file': str(root / 'smtp.json')}
+
+    def load(self, output):
+        return Settings.load(config_path=output / 'reader.toml', dotenv_path=output / 'reader.env', environ={})
 
     def test_generated_config_uses_existing_settings_and_separates_reader_admin_bootstrap(self):
         output = self.root / 'new-private'
         report = prepare(self.profile, output)
-        settings = Settings.load(config_path=output / 'reader.toml', dotenv_path=output / 'reader.env', environ={})
+        settings = self.load(output)
         settings.validate(require_identity_secrets=True, require_neo4j_secret=True)
-        self.assertEqual(settings.enabled_engines, ('graphmind', 'multimodal', 'tree_navigation'))
+        self.assertEqual(settings.enabled_engines, ('graphmind',))
         self.assertEqual((settings.chroma_host, settings.chroma_mode), ('127.0.0.1', 'http'))
-        self.assertEqual(settings.answer_mode, 'local')
-        self.assertTrue(settings.browser_cookie_secure)
-        self.assertEqual(settings.answer_max_retries, 0)
+        self.assertEqual((settings.retrieval_profile, settings.answer_provider, settings.embedding_provider,
+                          settings.reranker_provider), ('hybrid', 'bedrock', 'bedrock', 'bedrock'))
+        self.assertEqual(settings.bedrock_api_key, 'fixture-bedrock-key-value')
         reader = (output / 'reader.env').read_text()
         admin = (output / 'host-admin.env').read_text()
         self.assertNotIn('ADMIN_CLIENT_SECRET', reader)
         self.assertIn('ADMIN_CLIENT_SECRET', admin)
         self.assertNotIn('FLOW_SIGNING_KEY', admin)
         self.assertNotIn('BOOTSTRAP', reader + admin)
-        self.assertNotIn(settings.identity_browser_client_secret, json.dumps(report))
+        for secret in (settings.identity_browser_client_secret, settings.bedrock_api_key):
+            self.assertNotIn(secret, json.dumps(report))
+            self.assertNotIn(secret, (output / 'reader.toml').read_text() + (output / 'compose.env').read_text())
         self.assertNotIn(settings.neo4j_password, (output / 'compose.env').read_text())
 
+    def test_local_mode_needs_no_domain_or_email_and_stays_on_this_computer(self):
+        output = self.root / 'local'
+        prepare(self.profile, output)
+        settings = self.load(output)
+        self.assertEqual(settings.public_base_url, 'http://localhost:8000')
+        self.assertEqual(settings.identity_issuer_url, 'http://localhost:8001/realms/graphmind')
+        self.assertFalse(settings.browser_cookie_secure)
+        compose = (output / 'compose.env').read_text()
+        self.assertIn('GRAPHMIND_BIND_IP="127.0.0.1"', compose)
+        self.assertIn('COMPOSE_PROFILES=""', compose)
+        self.assertTrue((output / 'models').is_dir() and (output / 'imports').is_dir())
+
+    def test_public_mode_uses_https_secure_cookies_and_the_given_names(self):
+        output = self.root / 'public'
+        prepare(self.public, output)
+        settings = self.load(output)
+        self.assertEqual(settings.public_base_url, 'https://rag.example.com')
+        self.assertTrue(settings.browser_cookie_secure)
+        compose = (output / 'compose.env').read_text()
+        for line in ('GRAPHMIND_BIND_IP="0.0.0.0"', 'GRAPHMIND_PORT_A="80"', 'GRAPHMIND_PORT_B="443"'):
+            self.assertIn(line, compose)
+
+    def test_private_models_select_the_larger_image_and_the_model_server(self):
+        for part in ('ollama', 'reranker'):
+            (self.root / 'weights' / part).mkdir(parents=True)
+        output = self.root / 'private-models'
+        prepare({**self.profile, 'models': 'ollama', 'bedrock_key_file': None,
+                 'models_dir': str(self.root / 'weights')}, output)
+        settings = self.load(output)
+        self.assertEqual((settings.answer_mode, settings.reranker_provider, settings.bedrock_api_key),
+                         ('local', 'local', ''))
+        compose = (output / 'compose.env').read_text()
+        self.assertIn('COMPOSE_PROFILES="ollama"', compose)
+        self.assertIn('GRAPHMIND_REQUIREMENTS="local"', compose)
+        output = self.root / 'no-models'
+        prepare({**self.profile, 'models': 'diagnostic', 'bedrock_key_file': None}, output)
+        self.assertEqual(self.load(output).answer_provider, 'extractive')
+
     def test_canonical_realm_preserves_pkce_verification_and_scoped_service_account(self):
-        files = render(self.profile, self.root / 'new')
+        files = render(self.public, self.root / 'new')
         realm = json.loads(files['realm-import.json'])
         self.assertTrue(realm['verifyEmail'])
         self.assertFalse(realm['registrationAllowed'])
@@ -82,57 +121,53 @@ class DockerConfigurationTests(unittest.TestCase):
         self.assertEqual(client['redirectUris'], ['https://rag.example.com/auth/callback'])
         self.assertEqual(realm['smtpServer']['starttls'], 'true')
         self.assertFalse(realm['identityProviders'][0]['enabled'])
+        # Public registration is an explicit choice and needs email.
+        self.assertTrue(json.loads(render({**self.public, 'signup': True}, self.root / 'new')['realm-import.json'])
+                        ['registrationAllowed'])
+        with self.assertRaises(ValueError):
+            render({**self.profile, 'signup': True}, self.root / 'new')
 
     def test_renderer_does_not_treat_private_values_as_json_source(self):
         result = render_realm('{"value":"${VALUE}"}', {'VALUE': 'quote" and \\ slash'})
         self.assertEqual(result['value'], 'quote" and \\ slash')
 
-    def test_retry_preserves_existing_secrets_and_only_public_build_inputs_are_copied(self):
+    def test_retry_preserves_existing_secrets(self):
         output = self.root / 'new'
-        report = prepare(self.profile, output)
+        prepare(self.profile, output)
         before = (output / 'reader.env').read_bytes()
         with self.assertRaises(FileExistsError):
             prepare(self.profile, output)
         self.assertEqual((output / 'reader.env').read_bytes(), before)
-        copied = {path.relative_to(output / 'build-source').as_posix()
-                  for path in (output / 'build-source').rglob('*') if path.is_file()}
-        self.assertEqual(copied, set(BUILD_INPUTS))
-        self.assertEqual(set(report['public_build_inputs']), copied)
 
-    def test_unsafe_hosts_paths_group_and_hash_fail_before_output_creation(self):
-        for key, value in (('reader_host', 'rag.example.com/path'), ('identity_host', self.profile['reader_host']),
-                           ('secret_gid', 0), ('bundle_manifest_sha256', '0' * 64),
-                           ('answer_model', 'name\nmalformed'), ('imports_dir', self.profile['models_dir'])):
-            profile = {**self.profile, key: value}
-            with self.subTest(key=key), self.assertRaises(ValueError):
+    def test_unsafe_or_incomplete_profiles_fail_before_output_creation(self):
+        (self.root / 'bad-key').write_text('key with spaces\nand lines')
+        (self.root / 'empty').mkdir()
+        for key, value in (('reader_host', 'rag.example.com/path'), ('identity_host', 'rag.example.com'),
+                           ('acme_email', ''), ('secret_gid', 0), ('answer_model', 'name\nmalformed'),
+                           ('mode', 'other'), ('models', 'other'), ('schema_version', 1), ('signup', 'yes'),
+                           ('bedrock_key_file', None), ('bedrock_key_file', str(self.root / 'bad-key')),
+                           ('imports_dir', str(self.root)), ('unknown', 1)):
+            profile = {**self.public, key: value}
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 prepare(profile, self.root / 'rejected')
             self.assertFalse((self.root / 'rejected').exists())
+        with self.assertRaises(ValueError):  # Retained weights are required, never downloaded.
+            prepare({**self.profile, 'models': 'ollama', 'models_dir': str(self.root / 'empty')}, self.root / 'rejected')
         with self.assertRaises(ValueError):
             prepare(self.profile, self.root / '$PRIVATE')
 
-    def test_foreign_bundle_missing_models_and_cleartext_smtp_are_rejected(self):
-        for change in ('foreign', 'models', 'smtp'):
-            with self.subTest(change=change):
-                manifest = {'target': {'implementation': 'CPython', 'python': '3.13',
-                                      'platform': 'win-amd64' if change == 'foreign' else 'linux-x86_64'},
-                            'extras': ['tree', 'visual']}
-                (self.root / 'bundle/manifest.json').write_text(json.dumps(manifest))
-                profile = {**self.profile, 'bundle_manifest_sha256': hashlib.sha256(
-                    (self.root / 'bundle/manifest.json').read_bytes()).hexdigest()}
-                if change == 'models':
-                    profile['retrieval_profile'] = 'hybrid'
-                if change == 'smtp':
-                    smtp = json.loads((self.root / 'smtp.json').read_text())
-                    smtp['starttls'] = 'false'
-                    (self.root / 'smtp.json').write_text(json.dumps(smtp))
-                with self.assertRaises(ValueError):
-                    prepare(profile, self.root / 'rejected')
-                self.assertFalse((self.root / 'rejected').exists())
+    def test_cleartext_smtp_is_rejected(self):
+        smtp = json.loads((self.root / 'smtp.json').read_text())
+        smtp['starttls'] = 'false'
+        (self.root / 'smtp.json').write_text(json.dumps(smtp))
+        with self.assertRaises(ValueError):
+            prepare(self.public, self.root / 'rejected')
+        self.assertFalse((self.root / 'rejected').exists())
 
     def test_google_is_enabled_only_from_explicit_private_configuration(self):
         path = self.root / 'google.json'
         path.write_text(json.dumps({'clientId': 'test-client', 'clientSecret': 'test-secret'}))
-        files = render({**self.profile, 'google_file': str(path)}, self.root / 'new')
+        files = render({**self.public, 'google_file': str(path)}, self.root / 'new')
         provider = json.loads(files['realm-import.json'])['identityProviders'][0]
         self.assertTrue(provider['enabled'])
         self.assertEqual(provider['config']['clientId'], 'test-client')
@@ -176,7 +211,9 @@ class DockerTopologyTests(unittest.TestCase):
         for name in services:
             visit(name, set())
         ports = services['gateway']['ports']
-        self.assertTrue(all(port.endswith((':80:80', ':443:443')) for port in ports))
+        # Two gateway ports only; local mode binds them to this computer.
+        self.assertEqual(len(ports), 2)
+        self.assertTrue(all(port.startswith('${GRAPHMIND_BIND_IP:?}:') for port in ports))
 
     def test_container_commands_reuse_cli_and_reject_reader_command_injection(self):
         launcher = module('runtime')
@@ -190,6 +227,31 @@ class DockerTopologyTests(unittest.TestCase):
         for values in ([], ['reader', 'accounts', 'delete'], ['unknown']):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 launcher.command(values)
+
+
+class DockerBuildTests(unittest.TestCase):
+    def test_every_image_dependency_is_pinned_with_a_hash(self):
+        for name in ('hosted', 'local'):
+            text = (DEPLOY / f'requirements-{name}.txt').read_text()
+            packages = [line for line in text.splitlines() if line and not line.startswith((' ', '#', '--'))]
+            self.assertGreater(len(packages), 80)
+            for line in packages:
+                with self.subTest(name=name, line=line):
+                    self.assertTrue(line.endswith(' \\') and '==' in line)
+            self.assertNotIn('litellm', text)
+            self.assertNotIn('nvidia', text)
+        self.assertIn('torch==', (DEPLOY / 'requirements-local.txt').read_text())
+        self.assertNotIn('torch==', (DEPLOY / 'requirements-hosted.txt').read_text())
+        self.assertIn('--require-hashes', (DEPLOY / 'Dockerfile').read_text())
+
+    def test_the_build_context_is_an_allow_list_without_private_files(self):
+        lines = [line for line in (DEPLOY / 'Dockerfile.dockerignore').read_text().splitlines()
+                 if line and not line.startswith('#')]
+        self.assertEqual(lines[0], '*')
+        allowed = [line[1:] for line in lines if line.startswith('!')]
+        for private in ('.env', 'docs', '.git', '.claude', 'legacy', 'tests'):
+            self.assertNotIn(private, allowed)
+        self.assertIn('**/.env', lines)
 
 
 class FakeIdentity:

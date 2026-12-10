@@ -49,7 +49,7 @@ BUILD_FILES += (
     "deploy/docker/Dockerfile", "deploy/docker/compose.yaml", "deploy/docker/Caddyfile",
     "deploy/docker/runtime.py", "deploy/docker/bootstrap_identity.py", "deploy/docker/healthcheck.py",
     "deploy/docker/keycloak-start.sh", "deploy/docker/profile.example.json", "deploy/docker/smtp.example.json",
-    "deploy/docker/README.md", "deploy/docker/.dockerignore", "deploy/docker/.gitignore", "deploy/docker/.gitattributes",
+    "deploy/docker/README.md", "deploy/docker/Dockerfile.dockerignore", "deploy/docker/requirements-hosted.txt", "deploy/docker/requirements-local.txt", "deploy/docker/.gitignore", "deploy/docker/.gitattributes",
 )
 OPERATOR_FILES = BUILD_FILES[3:]
 BUILD_FILES += (

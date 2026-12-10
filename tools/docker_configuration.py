@@ -1,12 +1,11 @@
 """Prepare exclusive private inputs for a new Linux Docker Compose installation.
 
 This command does not contact Docker, initialize stores, download models or start
-services. Use CPython 3.13 and an externally approved Linux offline bundle.
+services. Run it with CPython 3.13 on the Linux Docker host (WSL counts).
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,23 +19,26 @@ if __package__ in (None, ''):
 from tools.identity_configuration import render_realm
 
 ROOT = Path(__file__).resolve().parents[1]
-FIELDS = {'schema_version', 'project_name', 'reader_host', 'identity_host', 'acme_email',
-          'bundle_dir', 'bundle_manifest_sha256', 'models_dir', 'imports_dir', 'answer_model',
-          'visual_answer_model', 'retrieval_profile', 'smtp_file', 'google_file', 'secret_gid'}
-BUILD_INPUTS = (
-    'tools/bundle_installer.py', 'tools/build_keycloak_recovery.py',
-    'deploy/keycloak/recovery-src/org/graphmind/keycloak/ExistingPasswordResetFactory.java',
-    'deploy/keycloak/recovery-src/org/graphmind/keycloak/PasswordRevocationFactory.java',
-    'deploy/keycloak/recovery-src/META-INF/services/org.keycloak.authentication.AuthenticatorFactory',
-    'deploy/keycloak/recovery-src/META-INF/services/org.keycloak.events.EventListenerProviderFactory',
-    'deploy/keycloak/themes/graphmind/email/theme.properties',
-    'deploy/keycloak/themes/graphmind/email/messages/messages_en.properties',
-)
-
-
-def digest(path):
-    with Path(path).open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+# What each choice of "models" turns on. Model names can be overridden in the profile.
+MODELS = {
+    # Cloud models on Amazon Bedrock; nothing heavy runs on this machine.
+    'bedrock': {'embedding_provider': 'bedrock', 'embedding_model': 'cohere.embed-v4:0',
+                'embedding_dimension': 1024, 'reranker_provider': 'bedrock',
+                'reranker_model': 'cohere.rerank-v3-5:0', 'answer_provider': 'bedrock',
+                'answer_model': 'us.anthropic.claude-haiku-5-5', 'answer_max_retries': 2},
+    # Everything on this machine, from a retained models folder.
+    'ollama': {'embedding_provider': 'ollama', 'embedding_model': 'bge-m3', 'embedding_dimension': 1024,
+               'reranker_provider': 'local', 'reranker_dir': '/models/reranker', 'answer_provider': 'ollama',
+               'answer_mode': 'local', 'answer_model': 'qwen3:4b', 'answer_timeout_seconds': 240},
+    # No model at all: checks an installation without keys, downloads or cost.
+    'diagnostic': {'embedding_provider': 'hash', 'embedding_dimension': 384, 'reranker_provider': 'none',
+                   'answer_provider': 'extractive'},
+}
+REQUIRED = {'schema_version', 'mode', 'models', 'project_name', 'secret_gid'}
+OPTIONAL = {'reader_host', 'identity_host', 'acme_email', 'smtp_file', 'google_file', 'models_dir',
+            'imports_dir', 'bedrock_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
+            'reranker_model', 'signup'}
+LOCAL_PORTS = (8000, 8001)
 
 
 def directory(value):
@@ -55,8 +57,50 @@ def hostname(value):
     if any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in labels):
         raise ValueError('Use lowercase DNS hostnames without URL/path/port syntax')
     if all(label.isdigit() for label in labels) or value.endswith('.localhost'):
-        raise ValueError('This deployment uses public DNS and validating HTTPS')
+        raise ValueError('Public mode uses public DNS and validating HTTPS')
     return value
+
+
+def model_settings(profile):
+    """Settings for the chosen models, plus the Bedrock key when one is needed."""
+    if profile['models'] not in MODELS:
+        raise ValueError('models must be bedrock, ollama or diagnostic')
+    values = dict(MODELS[profile['models']])
+    for key in ('answer_model', 'embedding_model', 'reranker_model'):
+        if profile.get(key) is not None:
+            if not isinstance(profile[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:@+-]*', profile[key]):
+                raise ValueError('Supply plain model identifiers')
+            values[key] = profile[key]
+    key = None
+    if profile['models'] == 'bedrock':
+        values['embedding_model_id'] = values['embedding_model']
+        values['bedrock_region'] = profile.get('bedrock_region') or 'us-west-2'
+        if not profile.get('bedrock_key_file'):
+            raise ValueError('Bedrock needs bedrock_key_file, a private file holding only the API key')
+        key = Path(profile['bedrock_key_file']).read_text(encoding='utf-8').strip()
+        if not re.fullmatch(r'[\x21-\x7e]{20,4096}', key):
+            raise ValueError('The Bedrock key file must contain only the API key')
+    return values, key
+
+
+def endpoints(profile):
+    """Where people and apps reach this installation."""
+    if profile['mode'] == 'local':
+        app, sign_in = LOCAL_PORTS
+        return {'reader_url': f'http://localhost:{app}', 'identity_url': f'http://localhost:{sign_in}',
+                'reader_host': 'localhost', 'identity_host': 'identity.graphmind.internal',
+                # Reachable from this computer only.
+                'bind': '127.0.0.1', 'ports': LOCAL_PORTS, 'email': 'unused@graphmind.invalid'}
+    if profile['mode'] != 'public':
+        raise ValueError('mode must be local or public')
+    reader, identity = hostname(profile.get('reader_host')), hostname(profile.get('identity_host'))
+    if reader == identity:
+        raise ValueError('Reader and identity hostnames must differ')
+    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', profile.get('acme_email') or ''):
+        raise ValueError('An ACME contact email is required')
+    return {'reader_url': 'https://' + reader, 'identity_url': 'https://' + identity,
+            'reader_host': reader, 'identity_host': identity, 'bind': '0.0.0.0', 'ports': (80, 443),
+            'email': profile['acme_email']}
 
 
 def dotenv(values):
@@ -85,93 +129,84 @@ def smtp_settings(path):
 
 
 def render(profile, output):
-    if set(profile) != FIELDS or profile['schema_version'] != 1:
-        raise ValueError('Expected the complete schema_version 1 Docker profile')
+    if not REQUIRED <= set(profile) <= REQUIRED | OPTIONAL or profile['schema_version'] != 2:
+        raise ValueError('Expected a schema_version 2 Docker profile')
     if not re.fullmatch(r'graphmind(?:-[a-z0-9][a-z0-9-]{0,39})?', profile['project_name']):
         raise ValueError('Use a new graphmind or graphmind-... Compose project')
-    reader, identity = hostname(profile['reader_host']), hostname(profile['identity_host'])
-    if reader == identity:
-        raise ValueError('Reader and identity hostnames must differ')
-    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', profile['acme_email']):
-        raise ValueError('An ACME contact email is required')
+    place = endpoints(profile)
+    models, bedrock_key = model_settings(profile)
     gid = profile['secret_gid']
     if type(gid) is not int or not 1 <= gid < 2**31:
         raise ValueError('secret_gid must be a non-root supplementary group ID')
-    bundle, models, imports = (directory(profile[key]) for key in ('bundle_dir', 'models_dir', 'imports_dir'))
+    signup = profile.get('signup', False)
+    if type(signup) is not bool or (signup and not profile.get('smtp_file')):
+        raise ValueError('signup must be true or false; public registration needs smtp_file')
     output = Path(output).resolve()
     if any(c in output.as_posix() for c in '\r\n\0$#\"\''):
         raise ValueError('Private output path cannot contain interpolation or controls')
-    paths = [bundle, models, imports, output]
+    # A folder that is not named is created empty beside the private settings.
+    folders = {key: directory(profile[key + '_dir']) if profile.get(key + '_dir') else output / key
+               for key in ('models', 'imports')}
+    if profile['models'] == 'ollama' and any(
+            not (folders['models'] / part).is_dir() for part in ('ollama', 'reranker')):
+        raise ValueError('models_dir needs retained ollama and reranker folders')
+    named = [folders[key] for key in ('models', 'imports') if profile.get(key + '_dir')]
+    paths = [output, *named]
     if any(a.is_relative_to(b) or b.is_relative_to(a) for i, a in enumerate(paths) for b in paths[i+1:]):
-        raise ValueError('Bundle/models/imports/private configuration must be separate directories')
-    approved = profile['bundle_manifest_sha256']
-    if not isinstance(approved, str) or not re.fullmatch(r'[a-f0-9]{64}', approved):
-        raise ValueError('Supply an externally approved bundle manifest SHA256')
-    manifest_path = bundle / 'manifest.json'
-    if digest(manifest_path) != approved:
-        raise ValueError('Bundle manifest does not match the approved hash')
-    manifest = json.loads(manifest_path.read_text(encoding='utf-8-sig'))
-    if manifest.get('target') != {'implementation': 'CPython', 'python': '3.13', 'platform': 'linux-x86_64'}:
-        raise ValueError('The Docker image needs a Linux x86-64 CPython 3.13 bundle')
-    extras = set(manifest.get('extras', []))
-    if not {'tree', 'visual'} <= extras:
-        raise ValueError('The three-engine image requires tree and visual bundle extras')
-    for key in ('answer_model', 'visual_answer_model'):
-        if not isinstance(profile[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:@+-]*', profile[key]):
-            raise ValueError('Supply explicit retained local model identifiers')
-    if profile['retrieval_profile'] not in {'legacy', 'hybrid'}:
-        raise ValueError('retrieval_profile must be legacy or hybrid')
-    required = ['ollama', 'visual'] + (['reranker'] if profile['retrieval_profile'] == 'hybrid' else [])
-    if any(not (models / part).is_dir() for part in required):
-        raise ValueError('Retained model subdirectories are missing')
-    if profile['retrieval_profile'] == 'hybrid' and 'rerank' not in extras:
-        raise ValueError('Hybrid requires the rerank bundle extra')
+        raise ValueError('Models/imports/private configuration must be separate directories')
     values = {
-        'GRAPHMIND_PUBLIC_BASE_URL': 'https://' + reader,
-        'GRAPHMIND_IDENTITY_ISSUER_URL': 'https://' + identity + '/realms/graphmind',
-        'GRAPHMIND_IDENTITY_MCP_AUDIENCE': 'https://' + reader + '/mcp',
+        'GRAPHMIND_PUBLIC_BASE_URL': place['reader_url'],
+        'GRAPHMIND_IDENTITY_ISSUER_URL': place['identity_url'] + '/realms/graphmind',
+        'GRAPHMIND_IDENTITY_MCP_AUDIENCE': place['reader_url'] + '/mcp',
         'GRAPHMIND_IDENTITY_BROWSER_CLIENT_SECRET': secrets.token_urlsafe(36),
         'GRAPHMIND_IDENTITY_RESOURCE_CLIENT_SECRET': secrets.token_urlsafe(36),
         'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET': secrets.token_urlsafe(36),
         'GRAPHMIND_IDENTITY_FLOW_SIGNING_KEY': secrets.token_urlsafe(48),
         'NEO4J_PASSWORD': secrets.token_urlsafe(36),
     }
+    if bedrock_key:
+        values['GRAPHMIND_BEDROCK_API_KEY'] = bedrock_key
     substitutions = {**values, 'GRAPHMIND_GOOGLE_CLIENT_ID': '', 'GRAPHMIND_GOOGLE_CLIENT_SECRET': ''}
     google = None
-    if profile['google_file']:
+    if profile.get('google_file'):
         google = json.loads(Path(profile['google_file']).read_text(encoding='utf-8-sig'))
         if set(google) != {'clientId', 'clientSecret'} or not all(isinstance(v, str) and v for v in google.values()):
             raise ValueError('Google JSON needs clientId and clientSecret')
         substitutions.update(GRAPHMIND_GOOGLE_CLIENT_ID=google['clientId'],
                              GRAPHMIND_GOOGLE_CLIENT_SECRET=google['clientSecret'])
     realm = render_realm((ROOT / 'deploy/keycloak/graphmind-realm.template.json').read_text(encoding='utf-8'), substitutions)
-    realm['smtpServer'] = smtp_settings(profile['smtp_file'])
+    realm['registrationAllowed'] = signup
+    if profile.get('smtp_file'):
+        realm['smtpServer'] = smtp_settings(profile['smtp_file'])
     if google:
         next(provider for provider in realm['identityProviders'] if provider['alias'] == 'google')['enabled'] = True
     settings = tomllib.loads((ROOT / 'config/graphmind.example.toml').read_text(encoding='utf-8-sig'))['graphmind']
     settings.update(data_dir='/var/lib/graphmind', allowed_import_roots=['/imports'],
-        enabled_engines=['graphmind', 'tree_navigation', 'multimodal'],
+        enabled_engines=['graphmind'], retrieval_profile='hybrid', retrieval_graph_scope='document',
         chroma_mode='http', chroma_host='127.0.0.1', chroma_port=18001,
         ollama_base_url='http://127.0.0.1:11434', embedding_base_url='http://127.0.0.1:11434',
-        answer_mode='local', answer_model=profile['answer_model'],
-        visual_answer_model=profile['visual_answer_model'], visual_model_dir='/models/visual',
-        retrieval_profile=profile['retrieval_profile'],
-        reranker_dir='/models/reranker' if profile['retrieval_profile'] == 'hybrid' else '',
+        answer_max_retries=0, max_concurrent_queries=1,
         neo4j_uri='bolt://127.0.0.1:7687', public_base_url=values['GRAPHMIND_PUBLIC_BASE_URL'],
         identity_issuer_url=values['GRAPHMIND_IDENTITY_ISSUER_URL'],
         identity_mcp_audience=values['GRAPHMIND_IDENTITY_MCP_AUDIENCE'],
-        browser_cookie_secure=True, answer_max_retries=0, max_concurrent_queries=1)
+        browser_cookie_secure=profile['mode'] == 'public', signup_enabled=signup)
+    settings.update(models)
     toml = '[graphmind]\n' + ''.join(key + ' = ' + json.dumps(value) + '\n' for key, value in settings.items())
     reader_env = {key: value for key, value in values.items() if key != 'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'}
-    admin_env = {'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET': values['GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'],
-                 'NEO4J_PASSWORD': values['NEO4J_PASSWORD']}
+    admin_env = {key: values[key] for key in ('GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET', 'NEO4J_PASSWORD',
+                                              'GRAPHMIND_BEDROCK_API_KEY') if key in values}
+    private_models = profile['models'] == 'ollama'
     compose = {
         'COMPOSE_PROJECT_NAME': profile['project_name'], 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
-        'GRAPHMIND_SOURCE_CONTEXT': (output / 'build-source').as_posix(),
-        'GRAPHMIND_BUNDLE_DIR': bundle.as_posix(), 'GRAPHMIND_BUNDLE_SHA256': approved,
-        'GRAPHMIND_MODELS_DIR': models.as_posix(), 'GRAPHMIND_IMPORTS_DIR': imports.as_posix(),
-        'GRAPHMIND_READER_HOST': reader, 'GRAPHMIND_IDENTITY_HOST': identity,
-        'GRAPHMIND_ACME_EMAIL': profile['acme_email'], 'GRAPHMIND_SECRET_GID': str(gid),
+        'COMPOSE_PROFILES': 'ollama' if private_models else '',
+        'GRAPHMIND_REQUIREMENTS': 'local' if private_models else 'hosted',
+        'GRAPHMIND_APP_MEMORY': '6g' if private_models else '2g',
+        'GRAPHMIND_MODELS_DIR': folders['models'].as_posix(), 'GRAPHMIND_IMPORTS_DIR': folders['imports'].as_posix(),
+        'GRAPHMIND_READER_URL': place['reader_url'], 'GRAPHMIND_IDENTITY_URL': place['identity_url'],
+        'GRAPHMIND_READER_HOST': place['reader_host'], 'GRAPHMIND_IDENTITY_HOST': place['identity_host'],
+        'GRAPHMIND_BIND_IP': place['bind'], 'GRAPHMIND_PORT_A': place['ports'][0],
+        'GRAPHMIND_PORT_B': place['ports'][1],
+        'GRAPHMIND_ACME_EMAIL': place['email'], 'GRAPHMIND_SECRET_GID': str(gid),
     }
     return {
         'reader.toml': toml.encode(), 'reader.env': dotenv(reader_env),
@@ -198,18 +233,13 @@ def prepare(profile, output):
         if hasattr(os, 'chown'):
             os.chown(target, -1, profile['secret_gid'])
         os.chmod(target, 0o640)
-    for relative in BUILD_INPUTS:
-        source = ROOT / relative
-        if source.is_symlink():
-            raise ValueError('Public build input cannot be a symlink')
-        target = output / 'build-source' / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(source.read_bytes().replace(b'\r\n', b'\n'))
-    report = {'schema_version': 1, 'project_name': profile['project_name'],
-        'configuration_directory': str(output), 'bundle_manifest_sha256': profile['bundle_manifest_sha256'],
-        'bundle_verification': 'Metadata checked here; full wheel/lock/notices/revocation check runs in image build',
-        'public_build_inputs': {name: digest(output / 'build-source' / name) for name in BUILD_INPUTS},
-        'files_written': sorted(files), 'runtime_acceptance': 'not run'}
+    for key in ('models', 'imports'):
+        if not profile.get(key + '_dir'):
+            (output / key).mkdir()
+    place = endpoints(profile)
+    report = {'schema_version': 2, 'project_name': profile['project_name'], 'mode': profile['mode'],
+              'models': profile['models'], 'configuration_directory': str(output),
+              'app': place['reader_url'], 'sign_in': place['identity_url'], 'files_written': sorted(files)}
     (output / 'preparation.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     return report
 
@@ -225,8 +255,8 @@ def main():
         profile = json.loads(args.profile.read_text(encoding='utf-8-sig'))
         result = prepare(profile, args.output)
     except (OSError, ValueError, KeyError, TypeError):
-        parser.exit(2, 'Docker configuration failed; check the profile/paths/approved hash. Partial output is preserved.\n')
-    print(json.dumps(result, indent=2))  # Paths and public-source hashes only; never credentials.
+        parser.exit(2, 'Docker configuration failed; check the profile and its paths. Partial output is preserved.\n')
+    print(json.dumps(result, indent=2))  # Paths and addresses only; never credentials.
 
 
 if __name__ == '__main__':

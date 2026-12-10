@@ -1,0 +1,26 @@
+# The build context is the repository root. Send only public build inputs;
+# secrets, private notes, data and Git history never leave the working folder.
+*
+!pyproject.toml
+!README.md
+!src/graphmind
+!assets/web
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/vite.config.mjs
+!frontend/src
+!config/graphmind.example.toml
+!config/.env.example
+!config/constraints
+!config/artifacts
+!documentation
+!deploy/acceptance
+!deploy/docker
+!deploy/keycloak
+!deploy/native
+!tools
+deploy/docker/runtime
+**/__pycache__
+**/*.py[cod]
+**/.env
