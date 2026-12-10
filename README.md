@@ -2,10 +2,45 @@
 
 GraphMind is a self-hosted document RAG service backed by Chroma and a Neo4j document-reference graph. The installable package provides five-format ingestion, local/hosted answers, authenticated browser reading and remote MCP. One Keycloak authority, active-account checks and a shared reader service protect both interfaces.
 
+## Quick start
+
+Ask questions about your own documents from Python, with every sentence checked
+against its source. You need Linux, or Windows 11 with Ubuntu in WSL; Docker with
+Compose 2.24 or newer; Python 3.10 or newer with `venv`; and about 8 GB of free
+memory. You also need a key for hosted models: a trial key from
+[build.nvidia.com](https://build.nvidia.com), or an Amazon Bedrock key (then
+write `bedrock` for `nvidia` below). Passages from your documents are sent to
+that service, so start with something that is not private.
+
+```sh
+git clone https://github.com/gh-account77783/RAG_metakgp.git
+cd RAG_metakgp
+
+# 1. Save your model key: paste it, press Enter, then Ctrl+D.
+(umask 077; cat > ~/model.key)
+
+# 2. Set up and start the server. The first start downloads and builds for several minutes.
+python3 tools/docker_configuration.py --models nvidia --key-file ~/model.key ~/graphmind
+~/graphmind/gm up -d --build
+
+# 3. Create an app. This saves its private sign-in details.
+(umask 077; ~/graphmind/gm admin apps create demo > ~/demo-app.json)
+
+# 4. Install the client and ask about a folder of PDF, Word, text, Markdown or CSV files.
+python3 -m venv ~/graphmind-client
+~/graphmind-client/bin/pip install ./clients/python
+~/graphmind-client/bin/python examples/ask_folder.py ~/demo-app.json ~/my-documents
+```
+
+Stop it with `~/graphmind/gm down`; your documents stay. To build your own app,
+see the [Python client](clients/python/README.md) and the
+[API guide](documentation/API.md). For a server, see the
+[Docker guide](deploy/docker/README.md).
+
 ## Deployment
 
 The default deployment route is [Linux Docker Compose](deploy/docker/README.md),
-with Amazon Bedrock or local models and persistent volumes. An earlier bounded runtime smoke on one Ubuntu host passed image build, startup,
+with hosted or local models and persistent volumes. An earlier bounded runtime smoke on one Ubuntu host passed image build, startup,
 authentication, MCP reads, one answer per engine and container restart; see the
 Docker guide for its exact scope and measured latency. It is not production or
 release qualification. The existing [native Windows Server](tools/WINDOWS_INSTALLATION.md) and

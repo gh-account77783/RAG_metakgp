@@ -15,6 +15,7 @@ bounded development results, not production or release qualification.
 | `models` | Answers come from | Needs |
 | --- | --- | --- |
 | `bedrock` | Amazon Bedrock | A file holding only a Bedrock API key. Passages from your documents are sent to AWS. |
+| `nvidia` | NVIDIA's hosted models | A file holding only an NVIDIA API key. Passages are sent to NVIDIA. Its free keys allow 30 requests a minute and are meant for trials: check the terms before real use. |
 | `ollama` | A model on this machine | `models_dir` with an `ollama` folder holding `bge-m3` and the answer model (`qwen3:4b` by default). Plan for 16 GB of memory. |
 | `diagnostic` | No model; quotes passages | Nothing. Checks an installation without keys or cost. |
 
@@ -24,13 +25,18 @@ on a laptop processor it took minutes per answer.
 
 ## Install
 
+On this computer only:
+
 ```sh
-mkdir -p ~/graphmind-private && cp deploy/docker/profile.example.json ~/graphmind-private/profile.json
-# Edit profile.json: mode, models, key file, and secret_gid (the output of `id -g`).
-python3 tools/docker_configuration.py ~/graphmind-private/profile.json ~/graphmind-private/runtime
-alias gm='docker compose --env-file ~/graphmind-private/runtime/compose.env -f deploy/docker/compose.yaml'
-gm up -d --build
+python3 tools/docker_configuration.py --models nvidia --key-file ~/model.key ~/graphmind
+~/graphmind/gm up -d --build
 ```
+
+For a server, or to change anything else, copy `profile.example.json` to a
+private place, edit it, and use `--profile ~/profile.json` instead.
+
+`gm` is Docker Compose for this installation: `gm ps`, `gm logs reader`,
+`gm down`. `gm admin ...` runs a host command. It is used below without its path.
 
 The configuration command generates every password. It refuses to replace an
 existing folder, prints paths only, and starts nothing. Keep that folder private,
@@ -38,7 +44,7 @@ on a Linux file system (not `/mnt/c` under WSL), and together with the data it
 belongs to. The first build downloads pinned images and packages; every Python
 package is checked against a recorded hash.
 
-Optional profile fields: `models_dir`, `imports_dir`, `answer_model`,
+Optional profile fields: `project_name`, `secret_gid`, `models_dir`, `imports_dir`, `answer_model`,
 `embedding_model`, `reranker_model`, `bedrock_region`, `google_file`,
 `smtp_file`, and `signup`. Public registration is off unless `signup` is true,
 which also needs `smtp_file`.
@@ -46,32 +52,23 @@ which also needs `smtp_file`.
 ## Apps and people
 
 ```sh
-gm run --rm --no-deps admin apps create invoices          # prints the app's id and secret once
-gm run --rm --no-deps admin accounts create me@example.com --admin   # prints a one-time password
-gm run --rm --no-deps admin apps disable invoices         # ends its access at once
+gm admin apps create invoices > invoices.json          # its sign-in details, shown once
+gm admin accounts create me@example.com --admin        # prints a one-time password
+gm admin apps disable invoices                         # ends its access at once
 ```
 
 An app sees only its own documents. A person sees only documents added by the
 operator, and an administrator sees everything. An MCP client has the rights of
 whoever signed in. See [authentication and MCP](../../documentation/AUTH_AND_MCP.md).
 
-An app exchanges its id and secret for a short-lived token, then uses the API:
-
-```sh
-curl -d grant_type=client_credentials -d client_id=app-invoices -d client_secret="$SECRET" \
-  http://localhost:8001/realms/graphmind/protocol/openid-connect/token
-curl -H "Authorization: Bearer $TOKEN" -F file=@contract.pdf http://localhost:8000/v1/documents
-curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"question": "When does the contract end?"}' http://localhost:8000/v1/answer
-```
-
-The API describes itself at `http://localhost:8000/v1/openapi.json`.
+See the [API guide](../../documentation/API.md) and the
+[Python client](../../clients/python/README.md) for what an app can do.
 
 The operator can also add shared documents from `imports_dir`:
 
 ```sh
-gm run --rm --no-deps admin import /imports/handbook.pdf
-gm run --rm --no-deps admin status
+gm admin import /imports/handbook.pdf
+gm admin status
 ```
 
 Access to Docker is full administration of the installation.
