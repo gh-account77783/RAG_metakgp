@@ -117,9 +117,14 @@ def _parser() -> argparse.ArgumentParser:
         "accounts", help="Host-only Keycloak account administration"
     )
     accounts_parser.add_argument(
-        "action", choices=("list", "disable", "enable", "delete", "restore")
+        "action", choices=("list", "create", "make-admin", "make-reader", "disable", "enable", "delete", "restore")
     )
     accounts_parser.add_argument("reference", nargs="?", help="Account UUID or exact email")
+    accounts_parser.add_argument("--admin", action="store_true", help="With create: make the person an administrator")
+
+    apps_parser = subcommands.add_parser("apps", help="Host-only administration of programs that use the API")
+    apps_parser.add_argument("action", choices=("list", "create", "disable", "enable"))
+    apps_parser.add_argument("name", nargs="?", help="App name, for example invoices")
 
     query_parser = subcommands.add_parser("query", help="Query active documents")
     query_parser.add_argument("question")
@@ -257,8 +262,28 @@ def main(argv: list[str] | None = None) -> None:
             else:
                 if not args.reference:
                     parser.error("accounts action requires an account UUID or exact email")
-                output = asyncio.run(client.set_state(args.reference, args.action))
+                if args.action == "create":
+                    output = asyncio.run(client.create_account(args.reference,
+                                                               role="admin" if args.admin else "reader"))
+                elif args.action in {"make-admin", "make-reader"}:
+                    output = asyncio.run(client.set_role(args.reference, args.action.removeprefix("make-")))
+                else:
+                    output = asyncio.run(client.set_state(args.reference, args.action))
             print(json.dumps(output, indent=2, ensure_ascii=False))
+            return
+        if args.command == "apps":
+            from .identity import KeycloakAdminClient
+
+            settings.validate(require_identity_admin_secret=True)
+            client = KeycloakAdminClient(settings)
+            if args.action == "list":
+                output = asyncio.run(client.list_apps())
+            else:
+                if not args.name:
+                    parser.error("apps action requires an app name")
+                output = asyncio.run(client.create_app(args.name) if args.action == "create"
+                                     else client.set_app_state(args.name, args.action))
+            print(json.dumps(output, indent=2))
             return
         if args.command == "serve":
             if args.port not in range(1, 65_536):

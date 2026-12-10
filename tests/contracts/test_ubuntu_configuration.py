@@ -34,7 +34,7 @@ class UbuntuConfigurationTests(unittest.TestCase):
         client=next(c for c in realm['clients'] if c['clientId']=='graphmind-claude-code')
         self.assertEqual(client['attributes']['pkce.code.challenge.method'],'S256')
         self.assertEqual(len(realm['users']),1)
-        self.assertEqual(realm['users'][0]['clientRoles']['realm-management'],['query-users','view-users','manage-users'])
+        self.assertEqual(realm['users'][0]['clientRoles']['realm-management'],['query-users','view-users','manage-users','query-clients','view-clients','manage-clients'])
         self.assertNotIn('credentials',realm['users'][0])
         self.assertIn(b'GRAPHMIND_BROWSER_COOKIE_SECURE="true"',reader.content)
 

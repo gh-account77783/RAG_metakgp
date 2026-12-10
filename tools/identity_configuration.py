@@ -20,6 +20,8 @@ def render_realm(template: str, values: dict[str, str]) -> dict:
     realm['users'] = [{
         'username': 'service-account-graphmind-admin', 'enabled': True,
         'serviceAccountClientId': 'graphmind-admin',
-        'clientRoles': {'realm-management': ['query-users', 'view-users', 'manage-users']},
+        # Host-only credential: people (users) and programs (clients).
+        'clientRoles': {'realm-management': ['query-users', 'view-users', 'manage-users',
+                                             'query-clients', 'view-clients', 'manage-clients']},
     }]
     return realm

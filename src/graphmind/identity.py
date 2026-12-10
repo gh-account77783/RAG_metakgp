@@ -7,12 +7,14 @@ import base64
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import socket
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Mapping, Protocol
@@ -39,6 +41,12 @@ class IdentityPrincipal:
     expires_at: int | None
     issuer: str
     audience: tuple[str, ...]
+    kind: str = "person"  # "person" or "app"
+    role: str = "reader"  # for a person: "reader" or "admin"
+
+
+# Keycloak client ids of programs. Only a host administrator can create them.
+APP_PREFIX = "app-"
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,7 +318,10 @@ class KeycloakAuthority:
         audience = self._audiences(payload.get("aud"))
         scopes = tuple(str(payload.get("scope", "")).split())
         expires_at = payload.get("exp")
-        status = str(payload.get("graphmind_status", "active")).casefold()
+        is_app = payload.get("graphmind_kind") == "app"
+        # A person's status is recorded only when an administrator changes it.
+        # A program is created active, so a missing status means it is not set up.
+        status = str(payload.get("graphmind_status", "missing" if is_app else "active")).casefold()
         if issuer != self.issuer_url:
             return None
         if self.settings.identity_mcp_audience not in audience:
@@ -319,15 +330,24 @@ class KeycloakAuthority:
             return None
         if status != "active":
             return None
-        if payload.get("email_verified") is not True:
-            return None
         if not isinstance(expires_at, int) or expires_at <= int(time.time()):
             return None
         subject = str(payload.get("sub", ""))
-        email = str(payload.get("email", "")).strip().casefold()
         client_id = str(payload.get("client_id") or payload.get("azp") or "")
-        if not subject or not email or "@" not in email or not client_id:
+        if not subject or not client_id:
             return None
+        email, kind, role = "", "app", "app"
+        if is_app:
+            # Keycloak names a client's own account this way; a person cannot hold one.
+            if (not client_id.startswith(APP_PREFIX)
+                    or payload.get("username") != f"service-account-{client_id}"):
+                return None
+        else:
+            kind = "person"
+            role = "admin" if payload.get("graphmind_role") == "admin" else "reader"
+            email = str(payload.get("email", "")).strip().casefold()
+            if payload.get("email_verified") is not True or not email or "@" not in email:
+                return None
         return IdentityPrincipal(
             subject=subject,
             email=email,
@@ -336,6 +356,8 @@ class KeycloakAuthority:
             expires_at=expires_at,
             issuer=issuer,
             audience=audience,
+            kind=kind,
+            role=role,
         )
 
     async def authorization_url(
@@ -607,13 +629,138 @@ class KeycloakAdminClient:
             "created_at_ms": user.get("createdTimestamp"),
         }
 
-    async def set_state(self, reference: str, action: str) -> dict[str, Any]:
+    @contextmanager
+    def _exclusive(self):
         # All supported account mutations are host-local. Serialize CLI processes
         # as well as coroutines so stale reads cannot undo a concurrent deletion.
         with exclusive_file_lock(self.settings.data_dir / "account-admin.lock") as acquired:
             if not acquired:
                 raise AccountStateError("Another host account operation is running; retry")
+            yield
+
+    async def set_state(self, reference: str, action: str) -> dict[str, Any]:
+        with self._exclusive():
             return await self._set_state(reference, action)
+
+    async def create_account(self, email: str, *, role: str = "reader") -> dict[str, Any]:
+        """Create a person with a one-time password they must replace at first sign-in."""
+        address = email.strip().casefold()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", address) or len(address) > 255:
+            raise AccountStateError("A valid email address is required")
+        if role not in {"reader", "admin"}:
+            raise ValueError("Unsupported account role")
+        with self._exclusive():
+            query = urllib.parse.urlencode({"email": address, "exact": "true"})
+            if await self._request("GET", f"/users?{query}"):
+                raise AccountStateError("An account with that email already exists")
+            password = secrets.token_urlsafe(18)
+            await self._request("POST", "/users", allow_empty=True, payload={
+                "username": address, "email": address, "emailVerified": True, "enabled": True,
+                "attributes": {"graphmind_status": ["active"], "graphmind_role": [role]},
+                "credentials": [{"type": "password", "value": password, "temporary": True}],
+            })
+            user = await self._resolve(address)
+            if (self._attributes(user).get("graphmind_role") != [role]
+                    or self._attributes(user).get("graphmind_status") != ["active"]):
+                raise AccountStateError("Identity service did not persist the new account")
+        return {"id": str(user["id"]), "email": address, "role": role, "one_time_password": password}
+
+    async def set_role(self, reference: str, role: str) -> dict[str, Any]:
+        if role not in {"reader", "admin"}:
+            raise ValueError("Unsupported account role")
+        with self._exclusive():
+            user = await self._resolve(reference)
+            if not user.get("email"):
+                raise AccountStateError("Only a person's account can have a role")
+            quoted_id = urllib.parse.quote(str(user["id"]), safe="")
+            attributes = self._attributes(user)
+            attributes["graphmind_role"] = [role]
+            await self._request("PUT", f"/users/{quoted_id}", payload={**user, "attributes": attributes},
+                                allow_empty=True)
+            # Existing sign-ins carry the old role, so end them.
+            await self._request("POST", f"/users/{quoted_id}/logout", allow_empty=True)
+            stored = await self._resolve(str(user["id"]))
+            if self._attributes(stored).get("graphmind_role") != [role]:
+                raise AccountStateError("Identity service did not persist the requested role")
+        return {"id": str(user["id"]), "email": str(user["email"]).casefold(), "role": role}
+
+    async def _app(self, client_id: str) -> dict[str, Any] | None:
+        found = await self._request("GET", "/clients?" + urllib.parse.urlencode({"clientId": client_id}))
+        if not isinstance(found, list) or any(not isinstance(item, dict) for item in found):
+            raise IdentityResponseError("Keycloak clients response is invalid")
+        return next((item for item in found if item.get("clientId") == client_id), None)
+
+    async def list_apps(self) -> list[dict[str, Any]]:
+        query = urllib.parse.urlencode({"clientId": APP_PREFIX, "search": "true", "max": "1000"})
+        found = await self._request("GET", f"/clients?{query}")
+        if not isinstance(found, list):
+            raise IdentityResponseError("Keycloak clients response is invalid")
+        return [{"client_id": item["clientId"], "enabled": item.get("enabled") is True} for item in found
+                if isinstance(item, dict) and str(item.get("clientId", "")).startswith(APP_PREFIX)]
+
+    async def create_app(self, name: str) -> dict[str, Any]:
+        """Register a program. It signs in with its own id and secret, shown only here."""
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", name):
+            raise AccountStateError("App names use 1-40 lowercase letters, digits and inner hyphens")
+        client_id, secret = APP_PREFIX + name, secrets.token_urlsafe(32)
+        with self._exclusive():
+            if await self._app(client_id) is not None:
+                raise AccountStateError("An app with that name already exists")
+            await self._request("POST", "/clients", allow_empty=True, payload={
+                "clientId": client_id, "name": name, "enabled": True, "protocol": "openid-connect",
+                "publicClient": False, "clientAuthenticatorType": "client-secret", "secret": secret,
+                "serviceAccountsEnabled": True, "standardFlowEnabled": False,
+                "implicitFlowEnabled": False, "directAccessGrantsEnabled": False,
+                "fullScopeAllowed": False, "redirectUris": [], "webOrigins": [],
+                "defaultClientScopes": [self.settings.identity_required_scope,
+                                        self.settings.identity_write_scope],
+                "optionalClientScopes": [],
+                "protocolMappers": [{
+                    "name": "graphmind-kind", "protocol": "openid-connect",
+                    "protocolMapper": "oidc-hardcoded-claim-mapper",
+                    "config": {"claim.name": "graphmind_kind", "claim.value": "app",
+                               "jsonType.label": "String", "access.token.claim": "true",
+                               "introspection.token.claim": "true", "id.token.claim": "false",
+                               "userinfo.token.claim": "false"},
+                }],
+            })
+            client = await self._app(client_id)
+            if client is None:
+                raise AccountStateError("Identity service did not persist the new app")
+            await self._set_app_status(client, "active")
+        return {"client_id": client_id, "client_secret": secret, "token_url": self.token_url}
+
+    async def set_app_state(self, name: str, action: str) -> dict[str, Any]:
+        if action not in {"disable", "enable"}:
+            raise ValueError("Unsupported app action")
+        client_id = name if name.startswith(APP_PREFIX) else APP_PREFIX + name
+        with self._exclusive():
+            client = await self._app(client_id)
+            if client is None:
+                raise AccountNotFoundError("App was not found")
+            path = f"/clients/{urllib.parse.quote(str(client['id']), safe='')}"
+            # A disabled client fails introspection at once, ending its live tokens.
+            enabled = action == "enable"
+            await self._request("PUT", path, payload={**client, "enabled": enabled}, allow_empty=True)
+            await self._set_app_status(client, "active" if enabled else "disabled")
+            stored = await self._app(client_id)
+            if stored is None or stored.get("enabled") is not enabled:
+                raise AccountStateError("Identity service did not persist the requested app state")
+        return {"client_id": client_id, "enabled": enabled}
+
+    async def _set_app_status(self, client: Mapping[str, Any], status: str) -> None:
+        """A program is accepted only while its own account says it is active."""
+        path = f"/clients/{urllib.parse.quote(str(client['id']), safe='')}/service-account-user"
+        user = await self._request("GET", path)
+        if not isinstance(user, dict) or not user.get("id"):
+            raise AccountNotFoundError("The app has no service account")
+        attributes = self._attributes(user)
+        attributes["graphmind_status"] = [status]
+        quoted_id = urllib.parse.quote(str(user["id"]), safe="")
+        await self._request("PUT", f"/users/{quoted_id}", payload={**user, "attributes": attributes},
+                            allow_empty=True)
+        if self._attributes(await self._resolve(str(user["id"]))).get("graphmind_status") != [status]:
+            raise AccountStateError("Identity service did not persist the app status")
 
     async def _set_state(self, reference: str, action: str) -> dict[str, Any]:
         if action not in {"disable", "enable", "delete", "restore"}:

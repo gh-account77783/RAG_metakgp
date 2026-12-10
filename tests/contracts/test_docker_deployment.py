@@ -70,11 +70,12 @@ class DockerConfigurationTests(unittest.TestCase):
         files = render(self.profile, self.root / 'new')
         realm = json.loads(files['realm-import.json'])
         self.assertTrue(realm['verifyEmail'])
-        self.assertTrue(realm['registrationAllowed'])
+        self.assertFalse(realm['registrationAllowed'])
         self.assertEqual(len(realm['users']), 1)
         self.assertNotIn('credentials', realm['users'][0])
         self.assertEqual(realm['users'][0]['clientRoles']['realm-management'],
-                         ['query-users', 'view-users', 'manage-users'])
+                         ['query-users', 'view-users', 'manage-users',
+                          'query-clients', 'view-clients', 'manage-clients'])
         self.assertFalse(any(client.get('directAccessGrantsEnabled') for client in realm['clients']))
         client = next(client for client in realm['clients'] if client['clientId'] == 'graphmind-web')
         self.assertEqual(client['attributes']['pkce.code.challenge.method'], 'S256')

@@ -24,6 +24,12 @@
       "validations": {"options": {"options": ["active", "disabled", "deleted"]}}
     },
     {
+      "name": "graphmind_role",
+      "multivalued": false,
+      "permissions": {"view": ["admin"], "edit": ["admin"]},
+      "validations": {"options": {"options": ["reader", "admin"]}}
+    },
+    {
       "name": "graphmind_deleted_at",
       "multivalued": false,
       "permissions": {"view": ["admin"], "edit": ["admin"]},
