@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from .rag.components.bedrock import BedrockClient
 from .rag.components.contracts import AdapterStatus, AnswerSentence, Evidence, Outcome, ProviderAnswer
 from .errors import (
     ModelNotFoundError,
@@ -321,6 +322,56 @@ class GroundedProvider:
         except (KeyError, TypeError, ValueError) as exc:
             raise ProviderResponseError("The checking model returned invalid verdicts") from exc
         return [verdicts[name] for name in expected]
+
+
+class BedrockProvider(GroundedProvider):
+    """Any Bedrock chat model through the Converse API."""
+
+    def __init__(self, client: BedrockClient, model: str, *, timeout: float = 60.0, max_retries: int = 2,
+                 retry_backoff: float = 0.5, max_context_chars: int = 24_000, max_output_tokens: int = 1500,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.client = client
+        self.transport = client.transport
+        self.model = model
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.retry_backoff = retry_backoff
+        self.max_context_chars = max_context_chars
+        self.max_output_tokens = max_output_tokens
+        self.sleep = sleep
+        self.input_tokens = self.output_tokens = 0
+
+    def _require_credentials(self) -> None:
+        if not self.client.api_key:
+            raise ProviderAuthenticationError("The Bedrock API key is missing")
+
+    def _complete(self, system: str, user: str, schema: dict[str, Any], *,
+                  images: Sequence[Evidence] = ()) -> str:
+        payload = self._post(self.client.url(self.model, "converse"), self.client.headers(), {
+            "system": [{"text": system}],
+            "messages": [{"role": "user", "content": [{"text": user}]}],
+            "inferenceConfig": {"maxTokens": self.max_output_tokens},
+        })
+        try:
+            usage = payload.get("usage") or {}
+            self.input_tokens += int(usage.get("inputTokens", 0))
+            self.output_tokens += int(usage.get("outputTokens", 0))
+            if payload.get("stopReason") == "max_tokens":
+                raise ValueError("The answer was cut short")
+            parts = payload["output"]["message"]["content"]
+            return "".join(part["text"] for part in parts if "text" in part)
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise ProviderResponseError("Bedrock returned an incomplete or invalid answer") from exc
+
+    def readiness(self) -> AdapterStatus:
+        # A configured key proves nothing more; a paid call is not a health check.
+        return AdapterStatus("answer-provider", bool(self.client.api_key),
+                             "configured" if self.client.api_key else "credential missing")
+
+    def identity(self, **_: Any) -> dict[str, object]:
+        return {"provider": "bedrock", "region": self.client.region, "model": self.model,
+                "max_context_chars": self.max_context_chars, "max_output_tokens": self.max_output_tokens,
+                "answer_prompt": "grounded-sentences-v3"}
 
 
 class OllamaProvider(GroundedProvider):

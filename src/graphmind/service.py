@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from .access import SHARED_OWNER
 from .config import Settings
 from .rag.components.contracts import AdapterStatus
+from .rag.components.bedrock import BedrockClient, BedrockEmbedding, BedrockReranker, NoReranker
 from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaEmbedding
 from .files import FileStore, PrivateFileStore
 from .ingestion import IngestionService
@@ -23,14 +24,22 @@ from .rag.tree_navigation.engine import TreeNavigation
 from .rag.tree_navigation.pageindex_adapter import PageIndexAdapter
 from .rag.graphmind.hybrid import HybridGraphMind
 from .parsing import IsolatedExtractor
-from .providers import AnswerProvider, OllamaProvider
+from .providers import AnswerProvider, BedrockProvider, ExtractiveProvider, OllamaProvider
 from .rag.components.pipeline import AnswerService
 from .rag.graphmind.engine import RetrievalService
 from .rag.components.vector_store import ChromaVectorStore, VectorStore
 from .rag.graphmind.reference_graph import GraphStore, Neo4jGraphStore
 
 
+def bedrock_client(settings: Settings) -> BedrockClient:
+    return BedrockClient(settings.bedrock_region, settings.bedrock_api_key)
+
+
 def build_embedding(settings: Settings) -> EmbeddingProvider:
+    if settings.embedding_provider == "bedrock":
+        return BedrockEmbedding(bedrock_client(settings), settings.embedding_model,
+                                dimension=settings.embedding_dimension,
+                                timeout=float(settings.embedding_timeout_seconds))
     if settings.embedding_provider == "ollama":
         return OllamaEmbedding(
             settings.embedding_base_url,
@@ -44,6 +53,34 @@ def build_embedding(settings: Settings) -> EmbeddingProvider:
             batch_size=settings.embedding_batch_size,
         )
     return HashEmbedding(settings.embedding_dimension)
+
+
+def build_reranker(settings: Settings, inference: LocalInference):
+    if settings.reranker_provider == "bedrock":
+        return BedrockReranker(bedrock_client(settings), settings.reranker_model)
+    if settings.reranker_provider == "none":
+        return NoReranker()
+    return LocalCrossEncoder(Path(settings.reranker_dir), inference)
+
+
+def build_answer_provider(settings: Settings, inference_lock: Path | None) -> AnswerProvider:
+    if settings.answer_provider == "extractive":
+        return ExtractiveProvider()
+    shared = {"timeout": float(settings.answer_timeout_seconds), "max_retries": settings.answer_max_retries,
+              "max_context_chars": settings.answer_max_context_chars,
+              "max_output_tokens": settings.answer_max_output_tokens}
+    if settings.answer_provider == "bedrock":
+        return BedrockProvider(bedrock_client(settings), settings.answer_model, **shared)
+    return OllamaProvider(
+        settings.ollama_base_url,
+        settings.ollama_api_key,
+        settings.answer_model,
+        mode=settings.answer_mode,
+        image_model=settings.visual_answer_model,
+        local_context_tokens=settings.answer_local_context_tokens,
+        inference_lock=inference_lock,
+        **shared,
+    )
 
 
 def build_vector_store(settings: Settings, embedding: EmbeddingProvider, *, hybrid=False) -> ChromaVectorStore:
@@ -105,7 +142,7 @@ class GraphMindApplication:
             self.hybrid = HybridGraphMind(self.indexes, self.sources, self.artifacts,
                 hybrid_vector or build_vector_store(settings, self.embedding, hybrid=True),
                 self.graph, self.installation_id,
-                reranker or LocalCrossEncoder(Path(settings.reranker_dir), self.inference),
+                reranker or build_reranker(settings, self.inference),
                 max_evidence=settings.retrieval_max_evidence, max_question_chars=settings.max_question_chars,
                 min_vector_score=settings.retrieval_min_vector_score,
                 seed_limit=settings.retrieval_seed_limit, graph_limit=settings.retrieval_graph_limit)
@@ -145,19 +182,8 @@ class GraphMindApplication:
         if self.hybrid is not None:
             self.retrieval = self.hybrid
         self.router = EngineRouter({"graphmind": self.retrieval} if "graphmind" in settings.enabled_engines else {})
-        selected_provider = provider or OllamaProvider(
-            settings.ollama_base_url,
-            settings.ollama_api_key,
-            settings.answer_model,
-            mode=settings.answer_mode,
-            image_model=settings.visual_answer_model,
-            timeout=float(settings.answer_timeout_seconds),
-            max_retries=settings.answer_max_retries,
-            max_context_chars=settings.answer_max_context_chars,
-            max_output_tokens=settings.answer_max_output_tokens,
-            local_context_tokens=settings.answer_local_context_tokens,
-            inference_lock=self.inference.lock_path if self.use_model_admission else None,
-        )
+        selected_provider = provider or build_answer_provider(
+            settings, self.inference.lock_path if self.use_model_admission else None)
         if self.use_model_admission and isinstance(selected_provider, OllamaProvider):
             selected_provider.inference_lock = self.inference.lock_path
         self.tree = None

@@ -65,6 +65,10 @@ _ENV_KEYS = {
     "GRAPHMIND_CHROMA_HOST": "chroma_host",
     "GRAPHMIND_CHROMA_PORT": "chroma_port",
     "GRAPHMIND_RERANKER_DIR": "reranker_dir",
+    "GRAPHMIND_RERANKER_PROVIDER": "reranker_provider",
+    "GRAPHMIND_RERANKER_MODEL": "reranker_model",
+    "GRAPHMIND_BEDROCK_REGION": "bedrock_region",
+    "GRAPHMIND_BEDROCK_API_KEY": "bedrock_api_key",
     "GRAPHMIND_VISUAL_MODEL_DIR": "visual_model_dir",
     "GRAPHMIND_VISUAL_BUILD_TIMEOUT_SECONDS": "visual_build_timeout_seconds",
     "GRAPHMIND_RETRIEVAL_GRAPH_LIMIT": "retrieval_graph_limit",
@@ -197,7 +201,11 @@ class Settings:
     retrieval_seed_limit: int = 8
     retrieval_profile: str = "legacy"
     enabled_engines: tuple[str, ...] = ("graphmind",)
+    reranker_provider: str = "local"  # "local", "bedrock" or "none"
+    reranker_model: str = "cohere.rerank-v3-5:0"
     reranker_dir: str = ""
+    bedrock_region: str = "us-west-2"
+    bedrock_api_key: str = field(default="", repr=False)
     visual_model_dir: str = ""
     visual_build_timeout_seconds: int = 900
     retrieval_graph_limit: int = 8
@@ -376,7 +384,12 @@ class Settings:
             raise ConfigurationError("Chroma requires a loopback host and a port between 1 and 65535")
         if (not self.enabled_engines or set(self.enabled_engines) - {"graphmind", "tree_navigation", "multimodal"}):
             raise ConfigurationError("enabled_engines contains no supported selection")
-        if self.retrieval_profile == "hybrid" and "graphmind" in self.enabled_engines and not self.reranker_dir:
+        if self.reranker_provider not in {"local", "bedrock", "none"}:
+            raise ConfigurationError("reranker_provider must be 'local', 'bedrock' or 'none'")
+        if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d", self.bedrock_region):
+            raise ConfigurationError("bedrock_region must be an AWS region such as us-west-2")
+        if (self.retrieval_profile == "hybrid" and "graphmind" in self.enabled_engines
+                and self.reranker_provider == "local" and not self.reranker_dir):
             raise ConfigurationError("The hybrid profile requires a retained local reranker_dir")
         if not self.collection_id.strip() or not self.collection_name.strip():
             raise ConfigurationError("Collection identifiers cannot be empty")
@@ -388,8 +401,8 @@ class Settings:
             raise ConfigurationError("chunk overlap must be non-negative and smaller than chunk size")
         if self.embedding_dimension < 32:
             raise ConfigurationError("embedding_dimension must be at least 32")
-        if self.embedding_provider not in {"hash", "ollama"}:
-            raise ConfigurationError("GRAPHMIND_EMBEDDING_PROVIDER must be 'hash' or 'ollama'")
+        if self.embedding_provider not in {"hash", "ollama", "bedrock"}:
+            raise ConfigurationError("GRAPHMIND_EMBEDDING_PROVIDER must be 'hash', 'ollama' or 'bedrock'")
         if not self.embedding_model.strip() or not self.embedding_model_id.strip():
             raise ConfigurationError("Embedding model identifiers cannot be empty")
         if self.embedding_provider == "ollama" and (
@@ -441,8 +454,8 @@ class Settings:
         provider_url = urlparse(self.ollama_base_url)
         if provider_url.scheme not in {"http", "https"} or not provider_url.netloc:
             raise ConfigurationError("OLLAMA_BASE_URL must be an absolute HTTP(S) URL")
-        if self.answer_provider != "ollama":
-            raise ConfigurationError("GRAPHMIND_ANSWER_PROVIDER must be 'ollama'")
+        if self.answer_provider not in {"ollama", "bedrock", "extractive"}:
+            raise ConfigurationError("GRAPHMIND_ANSWER_PROVIDER must be 'ollama', 'bedrock' or 'extractive'")
         if self.answer_mode not in {"local", "hosted"}:
             raise ConfigurationError("GRAPHMIND_ANSWER_MODE must be 'local' or 'hosted'")
         if self.answer_mode == "local" and provider_url.hostname not in {
@@ -584,7 +597,11 @@ class Settings:
             "chroma_port": self.chroma_port,
             "retrieval_profile": self.retrieval_profile,
             "enabled_engines": list(self.enabled_engines),
+            "reranker_provider": self.reranker_provider,
+            "reranker_model": self.reranker_model,
             "reranker_dir": self.reranker_dir,
+            "bedrock_region": self.bedrock_region,
+            "bedrock_api_key": "<configured>" if self.bedrock_api_key else "<missing>",
             "visual_model_dir": self.visual_model_dir,
             "visual_build_timeout_seconds": self.visual_build_timeout_seconds,
             "max_file_bytes": self.max_file_bytes,
