@@ -117,11 +117,29 @@ class Evidence:
                 **({"page_number": self.page_number} if self.page_number is not None else {})}
 
 
+class Support(StrEnum):
+    """What the checker found about one sentence."""
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    UNCHECKED = "unchecked"
+
+
+@dataclass(frozen=True, slots=True)
+class AnswerSentence:
+    text: str
+    citation_ids: tuple[str, ...] = ()
+    support: Support = Support.UNCHECKED
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"text": self.text, "citation_ids": list(self.citation_ids), "support": self.support.value}
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderAnswer:
     outcome: Outcome
     answer: str
     citation_ids: tuple[str, ...] = ()
+    sentences: tuple[AnswerSentence, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,11 +149,13 @@ class QueryResult:
     citations: tuple[Evidence, ...]
     request_id: str
     verification: dict[str, Any] = field(default_factory=dict)
+    sentences: tuple[AnswerSentence, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "outcome": self.outcome.value,
             "answer": self.answer,
+            "sentences": [item.as_dict() for item in self.sentences],
             "citations": [item.as_dict() for item in self.citations],
             "request_id": self.request_id,
             "verification": dict(self.verification),

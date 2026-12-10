@@ -186,6 +186,7 @@ class GraphMindApplication:
             max_queued_queries=settings.max_queued_queries,
             queue_timeout=settings.query_queue_timeout_seconds,
             sources=self.sources,
+            check_answers=settings.answer_check,
         )
 
     def readiness(self):

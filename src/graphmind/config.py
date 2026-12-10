@@ -56,6 +56,7 @@ _ENV_KEYS = {
     "GRAPHMIND_ANSWER_MAX_RETRIES": "answer_max_retries",
     "GRAPHMIND_ANSWER_MAX_CONTEXT_CHARS": "answer_max_context_chars",
     "GRAPHMIND_ANSWER_MAX_OUTPUT_TOKENS": "answer_max_output_tokens",
+    "GRAPHMIND_ANSWER_CHECK": "answer_check",
     "GRAPHMIND_ANSWER_LOCAL_CONTEXT_TOKENS": "answer_local_context_tokens",
     "GRAPHMIND_RETRIEVAL_SEED_LIMIT": "retrieval_seed_limit",
     "GRAPHMIND_RETRIEVAL_PROFILE": "retrieval_profile",
@@ -190,7 +191,8 @@ class Settings:
     answer_timeout_seconds: int = 60
     answer_max_retries: int = 2
     answer_max_context_chars: int = 24_000
-    answer_max_output_tokens: int = 512
+    answer_max_output_tokens: int = 1500
+    answer_check: bool = True  # Judge every sentence against the passages it cites.
     answer_local_context_tokens: int = 16_384
     retrieval_seed_limit: int = 4
     retrieval_profile: str = "legacy"
@@ -337,7 +339,7 @@ class Settings:
                 values[key] = int(values[key])
             except (TypeError, ValueError) as exc:
                 raise ConfigurationError(f"{key} must be an integer") from exc
-        for key in ("browser_cookie_secure", "signup_enabled"):
+        for key in ("browser_cookie_secure", "signup_enabled", "answer_check"):
             if isinstance(values[key], str):
                 lowered = str(values[key]).strip().casefold()
                 if lowered not in {"true", "false", "1", "0", "yes", "no"}:
@@ -619,6 +621,7 @@ class Settings:
             "answer_max_retries": self.answer_max_retries,
             "answer_max_context_chars": self.answer_max_context_chars,
             "answer_max_output_tokens": self.answer_max_output_tokens,
+            "answer_check": self.answer_check,
             "answer_local_context_tokens": self.answer_local_context_tokens,
             "retrieval_seed_limit": self.retrieval_seed_limit,
             "retrieval_graph_limit": self.retrieval_graph_limit,

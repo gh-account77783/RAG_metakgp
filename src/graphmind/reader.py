@@ -45,9 +45,11 @@ class ReaderService:
         return {"query": query, "results": [self._evidence(item) for item in evidence]}
 
     def ask(self, question: str, *, access: Access, cancel_event: threading.Event | None = None,
-            engine_id: str = "graphmind", document_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+            engine_id: str = "graphmind", document_ids: tuple[str, ...] = (),
+            remove_unsupported: bool = False) -> dict[str, Any]:
+        options = {"remove_unsupported": True} if remove_unsupported else {}
         result = self.application.answers.query(
-            question, cancel_event=cancel_event, context=self._context(engine_id, document_ids, access))
+            question, cancel_event=cancel_event, context=self._context(engine_id, document_ids, access), **options)
         if result.outcome is Outcome.ERROR:
             raise ReaderQueryError(str(result.verification.get("error_code", "query_failed")))
         return result.as_dict()

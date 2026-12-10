@@ -230,7 +230,8 @@ class OllamaProviderTests(unittest.TestCase):
         sent = json.loads(payload['messages'][1]['content'])['evidence']
         self.assertEqual([item['citation_id'] for item in sent], ['E1', 'E2'])
         self.assertNotIn(evidence[0].citation_id, json.dumps(payload))
-        self.assertEqual(payload['format']['properties']['citation_ids']['items']['enum'], ['E1', 'E2'])
+        schema = payload['format']['properties']['sentences']['items']['properties']
+        self.assertEqual(schema['citation_ids']['items']['enum'], ['E1', 'E2'])
 
     def test_omitted_unknown_duplicate_or_empty_answer_citations_fail_without_retry(self):
         evidence = [Evidence('first', 'doc', 'v', 'Owned', 'line 1', 'x' * 1000, 'hybrid', 1),
@@ -243,7 +244,8 @@ class OllamaProviderTests(unittest.TestCase):
             with self.subTest(citations=citations), self.assertRaises(ProviderResponseError):
                 provider.answer('Question?', evidence)
             self.assertEqual(provider.call_count, 1)
-            self.assertEqual(transport.calls[0]['payload']['format']['properties']['citation_ids']['items']['enum'], ['E1'])
+            schema = transport.calls[0]['payload']['format']['properties']['sentences']['items']['properties']
+            self.assertEqual(schema['citation_ids']['items']['enum'], ['E1'])
 
     def test_alias_protocol_preserves_uncited_abstention(self):
         transport = FakeTransport([{'message': {'content': json.dumps({
@@ -303,7 +305,7 @@ class OllamaProviderTests(unittest.TestCase):
         )
         self.assertEqual(
             local_request["format"]["required"],
-            ["outcome", "answer", "citation_ids"],
+            ["outcome", "sentences"],
         )
         self.assertFalse(local_request["format"]["additionalProperties"])
         system_prompt = local_request["messages"][0]["content"]

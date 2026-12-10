@@ -13,8 +13,13 @@ from ...errors import (
 from ...metadata import MetadataStore
 from ...providers import AnswerProvider
 from ...sources import SourceService
+from .checking import check_sentences
 from .citations import citations_for_answer
-from .contracts import Evidence, EvidenceRetriever, Outcome, QueryContext, QueryResult
+from .contracts import (
+    AnswerSentence, Evidence, EvidenceRetriever, Outcome, QueryContext, QueryResult, Support,
+)
+
+NO_ANSWER = "I don't know based on the provided knowledge set."
 
 
 class AnswerService:
@@ -28,8 +33,10 @@ class AnswerService:
         max_queued_queries: int = 8,
         queue_timeout: float = 1.0,
         sources: SourceService | None = None,
+        check_answers: bool = True,
     ) -> None:
         self.metadata = metadata
+        self.check_answers = check_answers
         self.retrieval = retrieval
         self.provider = provider
         self.sources = sources or SourceService(metadata)
@@ -60,13 +67,14 @@ class AnswerService:
         started: float,
         provider_calls_before: int,
         cancel_event: threading.Event | None,
+        remove_unsupported: bool = False,
     ) -> QueryResult:
         if cancel_event is not None and cancel_event.is_set():
             raise QueryCancelledError("Query was cancelled")
         if not evidence:
             return QueryResult(
                 outcome=Outcome.INSUFFICIENT_EVIDENCE,
-                answer="I don't know based on the provided knowledge set.",
+                answer=NO_ANSWER,
                 citations=(),
                 request_id=request_id,
                 verification={
@@ -83,17 +91,38 @@ class AnswerService:
         if cancel_event is not None and cancel_event.is_set():
             raise QueryCancelledError("Query was cancelled")
         citations = citations_for_answer(answer, evidence)
+        sentences = answer.sentences
+        if not sentences and answer.outcome is Outcome.ANSWER:
+            sentences = (AnswerSentence(answer.answer, answer.citation_ids),)
+        judge = getattr(self.provider, "check", None) if self.check_answers else None
+        sentences, check = check_sentences(sentences, evidence, judge) if sentences else ((), "off")
+        if cancel_event is not None and cancel_event.is_set():
+            raise QueryCancelledError("Query was cancelled")
+        outcome, text = answer.outcome, answer.answer
+        unsupported = sum(item.support is Support.UNSUPPORTED for item in sentences)
+        if remove_unsupported and unsupported:
+            sentences = tuple(item for item in sentences if item.support is not Support.UNSUPPORTED)
+            kept = {value for item in sentences for value in item.citation_ids}
+            citations = tuple(item for item in citations if item.citation_id in kept)
+            text = " ".join(item.text for item in sentences)
+            if not sentences:
+                outcome, text = Outcome.INSUFFICIENT_EVIDENCE, NO_ANSWER
         # All context can influence the answer, including passages not cited by
         # the provider. Recheck the complete input snapshot before delivery.
         self.sources.assert_current(item.version_id for item in evidence)
         provider_calls_after = int(getattr(self.provider, "call_count", provider_calls_before))
         return QueryResult(
-            outcome=answer.outcome,
-            answer=answer.answer,
+            outcome=outcome,
+            answer=text,
             citations=citations,
             request_id=request_id,
+            sentences=sentences,
             verification={
                 "citations_valid": True,
+                # "complete" means every sentence was judged; otherwise some are unchecked.
+                "sentence_check": check,
+                "unsupported_sentences": unsupported,
+                "unsupported_removed": bool(remove_unsupported and unsupported),
                 "evidence_count": len(evidence),
                 "cited_count": len(citations),
                 "provider_calls": max(0, provider_calls_after - provider_calls_before),
@@ -143,7 +172,7 @@ class AnswerService:
 
     def query_with_evidence(
         self, question: str, *, cancel_event: threading.Event | None = None,
-        context: QueryContext | None = None,
+        context: QueryContext | None = None, remove_unsupported: bool = False,
     ) -> tuple[QueryResult, tuple[Evidence, ...]]:
         request_id = str(uuid.uuid4())
         started = time.perf_counter()
@@ -195,6 +224,7 @@ class AnswerService:
                 started,
                 provider_calls_before,
                 cancel_event,
+                remove_unsupported,
             )
             return result, evidence
         except RetryableQueryError:
@@ -229,9 +259,10 @@ class AnswerService:
 
     def query(
         self, question: str, *, cancel_event: threading.Event | None = None,
-        context: QueryContext | None = None,
+        context: QueryContext | None = None, remove_unsupported: bool = False,
     ) -> QueryResult:
-        result, _ = self.query_with_evidence(question, cancel_event=cancel_event, context=context)
+        result, _ = self.query_with_evidence(question, cancel_event=cancel_event, context=context,
+                                             remove_unsupported=remove_unsupported)
         return result
 
 
