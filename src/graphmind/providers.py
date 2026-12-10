@@ -12,6 +12,7 @@ from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from .rag.components.bedrock import BedrockClient
+from .rag.components.openai_compatible import OpenAIClient
 from .rag.components.contracts import AdapterStatus, AnswerSentence, Evidence, Outcome, ProviderAnswer
 from .errors import (
     ModelNotFoundError,
@@ -370,6 +371,55 @@ class BedrockProvider(GroundedProvider):
 
     def identity(self, **_: Any) -> dict[str, object]:
         return {"provider": "bedrock", "region": self.client.region, "model": self.model,
+                "max_context_chars": self.max_context_chars, "max_output_tokens": self.max_output_tokens,
+                "answer_prompt": "grounded-sentences-v3"}
+
+
+class OpenAIProvider(GroundedProvider):
+    """Any chat model behind an OpenAI-compatible HTTP API."""
+
+    def __init__(self, client: OpenAIClient, model: str, *, timeout: float = 60.0, max_retries: int = 2,
+                 retry_backoff: float = 2.0, max_context_chars: int = 24_000, max_output_tokens: int = 1500,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.client = client
+        self.transport = client
+        self.model = model
+        self.timeout = timeout
+        self.max_retries = max_retries
+        self.retry_backoff = retry_backoff
+        self.max_context_chars = max_context_chars
+        self.max_output_tokens = max_output_tokens
+        self.sleep = sleep
+
+    def _require_credentials(self) -> None:
+        if not self.client.api_key:
+            raise ProviderAuthenticationError("The model service's API key is missing")
+
+    def _complete(self, system: str, user: str, schema: dict[str, Any], *,
+                  images: Sequence[Evidence] = ()) -> str:
+        payload = self._post(self.client.url("/chat/completions"), self.client.headers(), {
+            "model": self.model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "max_tokens": self.max_output_tokens,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+        })
+        try:
+            choice = payload["choices"][0]
+            content = choice["message"]["content"]
+            if choice.get("finish_reason") == "length" or not isinstance(content, str):
+                raise ValueError("The answer was cut short")
+            return content
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            raise ProviderResponseError("The model service returned an incomplete or invalid answer") from exc
+
+    def readiness(self) -> AdapterStatus:
+        # A configured key proves nothing more; a paid call is not a health check.
+        return AdapterStatus("answer-provider", bool(self.client.api_key),
+                             "configured" if self.client.api_key else "credential missing")
+
+    def identity(self, **_: Any) -> dict[str, object]:
+        return {"provider": "openai", "base_url": self.client.base_url, "model": self.model,
                 "max_context_chars": self.max_context_chars, "max_output_tokens": self.max_output_tokens,
                 "answer_prompt": "grounded-sentences-v3"}
 

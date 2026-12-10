@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from .access import SHARED_OWNER
 from .config import Settings
 from .rag.components.contracts import AdapterStatus
+from .rag.components.openai_compatible import OpenAIClient, OpenAIEmbedding, RequestPace
 from .rag.components.bedrock import BedrockClient, BedrockEmbedding, BedrockReranker, NoReranker
 from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaEmbedding
 from .files import FileStore, PrivateFileStore
@@ -24,7 +25,7 @@ from .rag.tree_navigation.engine import TreeNavigation
 from .rag.tree_navigation.pageindex_adapter import PageIndexAdapter
 from .rag.graphmind.hybrid import HybridGraphMind
 from .parsing import IsolatedExtractor
-from .providers import AnswerProvider, BedrockProvider, ExtractiveProvider, OllamaProvider
+from .providers import AnswerProvider, BedrockProvider, ExtractiveProvider, OllamaProvider, OpenAIProvider
 from .rag.components.pipeline import AnswerService
 from .rag.graphmind.engine import RetrievalService
 from .rag.components.vector_store import ChromaVectorStore, VectorStore
@@ -35,7 +36,17 @@ def bedrock_client(settings: Settings) -> BedrockClient:
     return BedrockClient(settings.bedrock_region, settings.bedrock_api_key)
 
 
+def openai_client(settings: Settings) -> OpenAIClient:
+    limit = settings.openai_requests_per_minute
+    pace = RequestPace(settings.data_dir / ".model-requests", limit).wait if limit else None
+    return OpenAIClient(settings.openai_base_url, settings.openai_api_key, pace=pace)
+
+
 def build_embedding(settings: Settings) -> EmbeddingProvider:
+    if settings.embedding_provider == "openai":
+        return OpenAIEmbedding(openai_client(settings), settings.embedding_model,
+                               dimension=settings.embedding_dimension,
+                               timeout=float(settings.embedding_timeout_seconds))
     if settings.embedding_provider == "bedrock":
         return BedrockEmbedding(bedrock_client(settings), settings.embedding_model,
                                 dimension=settings.embedding_dimension,
@@ -71,6 +82,8 @@ def build_answer_provider(settings: Settings, inference_lock: Path | None) -> An
               "max_output_tokens": settings.answer_max_output_tokens}
     if settings.answer_provider == "bedrock":
         return BedrockProvider(bedrock_client(settings), settings.answer_model, **shared)
+    if settings.answer_provider == "openai":
+        return OpenAIProvider(openai_client(settings), settings.answer_model, **shared)
     return OllamaProvider(
         settings.ollama_base_url,
         settings.ollama_api_key,

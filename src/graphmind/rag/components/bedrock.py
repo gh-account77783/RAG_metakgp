@@ -34,15 +34,66 @@ class BedrockClient:
                                            payload=body, timeout=timeout)
 
 
-class BedrockEmbedding:
-    """Cohere Embed v4 or Amazon Titan Text Embeddings V2."""
+class HostedEmbedding:
+    """Batching and checks for any embedding service called over HTTPS."""
 
-    def __init__(self, client: BedrockClient, model: str, *, dimension: int, timeout: float = 60.0) -> None:
-        self.client = client
+    vendor: str
+    client: Any
+
+    def __init__(self, model: str, *, dimension: int, timeout: float, batch_size: int) -> None:
         self.model = model
         self.dimension = dimension
         self.timeout = timeout
-        self.batch_size = 96 if "cohere." in model else 1
+        self.batch_size = batch_size
+
+    def _batch(self, texts: list[str], *, question: bool) -> list[Any]:
+        raise NotImplementedError
+
+    def readiness(self) -> AdapterStatus:
+        # A configured key proves nothing more; a paid call is not a health check.
+        return AdapterStatus("embedding", bool(self.client.api_key),
+                             "configured" if self.client.api_key else "credential missing")
+
+    def _embed(self, texts: Sequence[str], *, question: bool = False) -> list[list[float]]:
+        vectors: list[list[float]] = []
+        for start in range(0, len(texts), self.batch_size):
+            batch = list(texts[start:start + self.batch_size])
+            try:
+                found = [[float(value) for value in vector] for vector in self._batch(batch, question=question)]
+            except HttpStatusError as exc:
+                if exc.status == 404:
+                    raise EmbeddingModelNotFoundError(f"{self.vendor} does not have this embedding model") from exc
+                raise EmbeddingUnavailableError(
+                    f"{self.vendor} refused the embedding request ({exc.status})") from exc
+            except HttpClientError as exc:
+                raise EmbeddingUnavailableError(f"{self.vendor} is unavailable") from exc
+            except (KeyError, TypeError, ValueError) as exc:
+                raise EmbeddingResponseError(f"{self.vendor} returned an invalid embedding") from exc
+            if len(found) != len(batch):
+                raise EmbeddingResponseError(f"{self.vendor} returned the wrong number of embeddings")
+            if any(len(vector) != self.dimension for vector in found):
+                raise EmbeddingDimensionError(
+                    f"{self.vendor} returned a vector with a dimension other than {self.dimension}")
+            if not all(math.isfinite(value) for vector in found for value in vector):
+                raise EmbeddingResponseError(f"{self.vendor} returned a non-finite embedding value")
+            vectors.extend(found)
+        return vectors
+
+    def embed_many(self, texts: Sequence[str]) -> list[list[float]]:
+        return self._embed(texts)
+
+    def embed(self, text: str) -> list[float]:
+        return self._embed([text], question=True)[0]
+
+
+class BedrockEmbedding(HostedEmbedding):
+    """Cohere Embed v4 or Amazon Titan Text Embeddings V2."""
+
+    vendor = "Bedrock"
+
+    def __init__(self, client: BedrockClient, model: str, *, dimension: int, timeout: float = 60.0) -> None:
+        super().__init__(model, dimension=dimension, timeout=timeout, batch_size=96 if "cohere." in model else 1)
+        self.client = client
 
     @property
     def fingerprint(self) -> str:
@@ -52,49 +103,15 @@ class BedrockEmbedding:
         return {"provider": "bedrock", "region": self.client.region, "model": self.model,
                 "dimension": self.dimension, "fingerprint": self.fingerprint}
 
-    def readiness(self) -> AdapterStatus:
-        # A configured key proves nothing more; a paid call is not a health check.
-        return AdapterStatus("embedding", bool(self.client.api_key),
-                             "configured" if self.client.api_key else "credential missing")
-
-    def _batch(self, texts: list[str], purpose: str) -> list[Any]:
+    def _batch(self, texts: list[str], *, question: bool) -> list[Any]:
         if "cohere." in self.model:
             payload = self.client.invoke(self.model, {
-                "texts": texts, "input_type": purpose, "embedding_types": ["float"],
-                "output_dimension": self.dimension}, timeout=self.timeout)
+                "texts": texts, "input_type": "search_query" if question else "search_document",
+                "embedding_types": ["float"], "output_dimension": self.dimension}, timeout=self.timeout)
             return payload["embeddings"]["float"]
         payload = self.client.invoke(self.model, {
             "inputText": texts[0], "dimensions": self.dimension, "normalize": True}, timeout=self.timeout)
         return [payload["embedding"]]
-
-    def _embed(self, texts: Sequence[str], purpose: str) -> list[list[float]]:
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), self.batch_size):
-            batch = list(texts[start:start + self.batch_size])
-            try:
-                found = [[float(value) for value in vector] for vector in self._batch(batch, purpose)]
-            except HttpStatusError as exc:
-                if exc.status == 404:
-                    raise EmbeddingModelNotFoundError("The Bedrock embedding model is not available") from exc
-                raise EmbeddingUnavailableError(f"Bedrock refused the embedding request ({exc.status})") from exc
-            except HttpClientError as exc:
-                raise EmbeddingUnavailableError("Bedrock embedding is unavailable") from exc
-            except (KeyError, TypeError, ValueError) as exc:
-                raise EmbeddingResponseError("Bedrock returned an invalid embedding") from exc
-            if len(found) != len(batch):
-                raise EmbeddingResponseError("Bedrock returned the wrong number of embeddings")
-            if any(len(vector) != self.dimension for vector in found):
-                raise EmbeddingDimensionError(f"Bedrock returned a vector with a dimension other than {self.dimension}")
-            if not all(math.isfinite(value) for vector in found for value in vector):
-                raise EmbeddingResponseError("Bedrock returned a non-finite embedding value")
-            vectors.extend(found)
-        return vectors
-
-    def embed_many(self, texts: Sequence[str]) -> list[list[float]]:
-        return self._embed(texts, "search_document")
-
-    def embed(self, text: str) -> list[float]:
-        return self._embed([text], "search_query")[0]
 
 
 class BedrockReranker:

@@ -69,6 +69,9 @@ _ENV_KEYS = {
     "GRAPHMIND_RERANKER_MODEL": "reranker_model",
     "GRAPHMIND_BEDROCK_REGION": "bedrock_region",
     "GRAPHMIND_BEDROCK_API_KEY": "bedrock_api_key",
+    "GRAPHMIND_OPENAI_BASE_URL": "openai_base_url",
+    "GRAPHMIND_OPENAI_API_KEY": "openai_api_key",
+    "GRAPHMIND_OPENAI_REQUESTS_PER_MINUTE": "openai_requests_per_minute",
     "GRAPHMIND_VISUAL_MODEL_DIR": "visual_model_dir",
     "GRAPHMIND_VISUAL_BUILD_TIMEOUT_SECONDS": "visual_build_timeout_seconds",
     "GRAPHMIND_RETRIEVAL_GRAPH_LIMIT": "retrieval_graph_limit",
@@ -206,6 +209,9 @@ class Settings:
     reranker_dir: str = ""
     bedrock_region: str = "us-west-2"
     bedrock_api_key: str = field(default="", repr=False)
+    openai_base_url: str = ""  # Any OpenAI-compatible service, ending in its version, e.g. /v1.
+    openai_api_key: str = field(default="", repr=False)
+    openai_requests_per_minute: int = 0  # 0 means unlimited.
     visual_model_dir: str = ""
     visual_build_timeout_seconds: int = 900
     retrieval_graph_limit: int = 8
@@ -339,6 +345,7 @@ class Settings:
             "max_question_chars",
             "max_concurrent_queries",
             "max_queued_queries",
+            "openai_requests_per_minute",
             "identity_http_timeout_seconds",
             "browser_max_request_bytes",
             "browser_max_fetch_chars",
@@ -401,8 +408,16 @@ class Settings:
             raise ConfigurationError("chunk overlap must be non-negative and smaller than chunk size")
         if self.embedding_dimension < 32:
             raise ConfigurationError("embedding_dimension must be at least 32")
-        if self.embedding_provider not in {"hash", "ollama", "bedrock"}:
-            raise ConfigurationError("GRAPHMIND_EMBEDDING_PROVIDER must be 'hash', 'ollama' or 'bedrock'")
+        if self.embedding_provider not in {"hash", "ollama", "bedrock", "openai"}:
+            raise ConfigurationError("GRAPHMIND_EMBEDDING_PROVIDER must be 'hash', 'ollama', 'bedrock' or 'openai'")
+        if "openai" in {self.embedding_provider, self.answer_provider}:
+            service = urlparse(self.openai_base_url)
+            loopback = service.hostname in {"127.0.0.1", "localhost", "::1"}
+            if (not service.hostname or service.username or service.query or service.fragment
+                    or service.scheme not in ({"http", "https"} if loopback else {"https"})):
+                raise ConfigurationError("openai_base_url must be a plain HTTPS address, or HTTP on this computer")
+        if self.openai_requests_per_minute < 0:
+            raise ConfigurationError("openai_requests_per_minute cannot be negative")
         if not self.embedding_model.strip() or not self.embedding_model_id.strip():
             raise ConfigurationError("Embedding model identifiers cannot be empty")
         if self.embedding_provider == "ollama" and (
@@ -454,8 +469,9 @@ class Settings:
         provider_url = urlparse(self.ollama_base_url)
         if provider_url.scheme not in {"http", "https"} or not provider_url.netloc:
             raise ConfigurationError("OLLAMA_BASE_URL must be an absolute HTTP(S) URL")
-        if self.answer_provider not in {"ollama", "bedrock", "extractive"}:
-            raise ConfigurationError("GRAPHMIND_ANSWER_PROVIDER must be 'ollama', 'bedrock' or 'extractive'")
+        if self.answer_provider not in {"ollama", "bedrock", "openai", "extractive"}:
+            raise ConfigurationError(
+                "GRAPHMIND_ANSWER_PROVIDER must be 'ollama', 'bedrock', 'openai' or 'extractive'")
         if self.answer_mode not in {"local", "hosted"}:
             raise ConfigurationError("GRAPHMIND_ANSWER_MODE must be 'local' or 'hosted'")
         if self.answer_mode == "local" and provider_url.hostname not in {
@@ -602,6 +618,9 @@ class Settings:
             "reranker_dir": self.reranker_dir,
             "bedrock_region": self.bedrock_region,
             "bedrock_api_key": "<configured>" if self.bedrock_api_key else "<missing>",
+            "openai_base_url": self.openai_base_url,
+            "openai_api_key": "<configured>" if self.openai_api_key else "<missing>",
+            "openai_requests_per_minute": self.openai_requests_per_minute,
             "visual_model_dir": self.visual_model_dir,
             "visual_build_timeout_seconds": self.visual_build_timeout_seconds,
             "max_file_bytes": self.max_file_bytes,

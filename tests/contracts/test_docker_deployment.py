@@ -89,6 +89,20 @@ class DockerConfigurationTests(unittest.TestCase):
         for line in ('GRAPHMIND_BIND_IP="0.0.0.0"', 'GRAPHMIND_PORT_A="80"', 'GRAPHMIND_PORT_B="443"'):
             self.assertIn(line, compose)
 
+    def test_nvidia_models_keep_their_key_private_and_stay_under_the_request_limit(self):
+        (self.root / 'nvidia-key').write_text('fixture-nvidia-key-value\n')
+        output = self.root / 'nvidia'
+        profile = {**self.profile, 'models': 'nvidia', 'bedrock_key_file': None}
+        with self.assertRaises(ValueError):
+            prepare(profile, output)
+        report = prepare({**profile, 'nvidia_key_file': str(self.root / 'nvidia-key')}, output)
+        settings = self.load(output)
+        self.assertEqual((settings.answer_provider, settings.embedding_provider, settings.openai_api_key),
+                         ('openai', 'openai', 'fixture-nvidia-key-value'))
+        self.assertTrue(0 < settings.openai_requests_per_minute <= 30)
+        shown = json.dumps(report) + (output / 'reader.toml').read_text() + (output / 'compose.env').read_text()
+        self.assertNotIn('fixture-nvidia-key-value', shown)
+
     def test_private_models_select_the_model_server_and_reranking_the_larger_image(self):
         (self.root / 'weights' / 'ollama').mkdir(parents=True)
         private = {**self.profile, 'models': 'ollama', 'bedrock_key_file': None,

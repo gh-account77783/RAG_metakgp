@@ -1,0 +1,170 @@
+"""OpenAI-compatible adapters against a scripted transport; no request leaves the machine."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from graphmind.config import Settings
+from graphmind.domain import Evidence, Outcome
+from graphmind.errors import (
+    ConfigurationError, EmbeddingDimensionError, EmbeddingModelNotFoundError, EmbeddingUnavailableError,
+    ProviderAuthenticationError, ProviderRateLimitError, ProviderResponseError,
+)
+from graphmind.http_client import HttpStatusError, HttpTimeoutError
+from graphmind.providers import OpenAIProvider
+from graphmind.rag.components.openai_compatible import OpenAIClient, OpenAIEmbedding, RequestPace
+from graphmind.service import build_answer_provider, build_embedding
+
+KEY, BASE = "fixture-openai-key", "https://models.example.test/v1"
+EVIDENCE = [Evidence("c1", "d", "v", "Guide.pdf", "page 4", "Leave is 21 days.", "hybrid", 1.0)]
+REPLY = json.dumps({"outcome": "answer", "sentences": [{"text": "Leave is 21 days.", "citation_ids": ["E1"]}]})
+
+
+class Transport:
+    def __init__(self, *replies):
+        self.replies, self.calls = list(replies), []
+
+    def request_json(self, method, url, *, headers, payload, timeout):
+        self.calls.append((method, url, headers, payload))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def client(*replies, key=KEY, **options):
+    transport = Transport(*replies)
+    return OpenAIClient(BASE, key, transport=transport, sleep=lambda _: None, **options), transport
+
+
+def chat(text, finish="stop"):
+    return {"choices": [{"finish_reason": finish, "message": {"content": text, "reasoning_content": "hidden"}}]}
+
+
+def vectors(*rows):
+    return {"data": [{"index": index, "embedding": row} for index, row in rows]}
+
+
+class AnswerTests(unittest.TestCase):
+    def provider(self, *replies, **options):
+        api, transport = client(*replies, **options)
+        return OpenAIProvider(api, "vendor/model", max_retries=1, sleep=lambda _: None), transport
+
+    def test_it_answers_with_the_key_in_the_header_only(self):
+        provider, transport = self.provider(chat(REPLY))
+        answer = provider.answer("How much leave?", EVIDENCE)
+        self.assertEqual((answer.outcome, answer.citation_ids), (Outcome.ANSWER, ("c1",)))
+        method, url, headers, payload = transport.calls[0]
+        self.assertEqual((method, url), ("POST", BASE + "/chat/completions"))
+        self.assertEqual(headers["Authorization"], f"Bearer {KEY}")
+        self.assertNotIn(KEY, url + json.dumps(payload) + json.dumps(provider.identity()))
+
+    def test_failures_are_typed_and_only_temporary_ones_are_retried(self):
+        for failure, expected, calls in ((HttpStatusError(401), ProviderAuthenticationError, 1),
+                                         (HttpStatusError(429), ProviderRateLimitError, 2)):
+            provider, transport = self.provider(failure, failure)
+            with self.subTest(expected=expected), self.assertRaises(expected):
+                provider.answer("Q?", EVIDENCE)
+            self.assertEqual(len(transport.calls), calls)
+
+    def test_a_cut_off_or_malformed_reply_is_not_an_answer(self):
+        for reply in (chat(REPLY, "length"), chat(None), {"choices": []}, {}, chat("not json")):
+            provider, _ = self.provider(reply)
+            with self.subTest(reply=reply), self.assertRaises(ProviderResponseError):
+                provider.answer("Q?", EVIDENCE)
+
+    def test_a_missing_key_sends_nothing(self):
+        provider, transport = self.provider(key="")
+        self.assertFalse(provider.readiness().available)
+        with self.assertRaises(ProviderAuthenticationError):
+            provider.answer("Q?", EVIDENCE)
+        self.assertEqual(transport.calls, [])
+
+
+class EmbeddingTests(unittest.TestCase):
+    def test_vectors_follow_the_input_order_whatever_the_reply_order(self):
+        api, transport = client(vectors((1, [0, 1]), (0, [1, 0])))
+        self.assertEqual(OpenAIEmbedding(api, "m", dimension=2).embed_many(["a", "b"]), [[1, 0], [0, 1]])
+        self.assertNotIn("input_type", transport.calls[0][3])
+
+    def test_nvidia_models_are_told_questions_from_passages(self):
+        api, transport = client(vectors((0, [1, 0])), vectors((0, [1, 0])))
+        embedding = OpenAIEmbedding(api, "nvidia/m", dimension=2)
+        embedding.embed("question")
+        embedding.embed_many(["passage"])
+        self.assertEqual([call[3]["input_type"] for call in transport.calls], ["query", "passage"])
+
+    def test_a_busy_service_is_retried_and_a_refusal_is_not(self):
+        api, transport = client(HttpStatusError(429), HttpTimeoutError(), vectors((0, [1, 0])))
+        self.assertEqual(OpenAIEmbedding(api, "m", dimension=2).embed("text"), [1, 0])
+        self.assertEqual(len(transport.calls), 3)
+        for status, expected in ((401, EmbeddingUnavailableError), (404, EmbeddingModelNotFoundError)):
+            api, transport = client(HttpStatusError(status))
+            with self.subTest(status=status), self.assertRaises(expected):
+                OpenAIEmbedding(api, "m", dimension=2).embed("text")
+
+    def test_a_wrong_vector_is_refused(self):
+        for reply, expected in ((vectors((0, [1])), EmbeddingDimensionError),):
+            api, _ = client(reply)
+            with self.assertRaises(expected):
+                OpenAIEmbedding(api, "m", dimension=2).embed("text")
+
+    def test_the_index_is_tied_to_the_service_and_model(self):
+        api, _ = client()
+        other = OpenAIClient("https://other.example.test/v1", KEY)
+        prints = {OpenAIEmbedding(where, model, dimension=2).fingerprint
+                  for where in (api, other) for model in ("a", "b")}
+        self.assertEqual(len(prints), 4)
+
+
+class PaceTests(unittest.TestCase):
+    def test_two_processes_sharing_a_folder_share_one_limit(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            waits, now = [], [1000.0]
+            paces = [RequestPace(Path(temporary) / "pace", 30, clock=lambda: now[0], sleep=waits.append)
+                     for _ in range(2)]
+            for pace in (paces[0], paces[1], paces[0]):
+                pace.wait()
+            self.assertEqual(waits, [2.0, 4.0])  # The first may go at once.
+            now[0] = 1100.0
+            paces[1].wait()
+            self.assertEqual(waits, [2.0, 4.0])
+            now[0] = 10.0  # A corrected clock must not stall requests for minutes.
+            paces[0].wait()
+            self.assertEqual(waits, [2.0, 4.0])
+
+    def test_every_request_is_paced(self):
+        calls = []
+        api, _ = client(chat(REPLY), vectors((0, [1, 0])))
+        api.pace = lambda: calls.append(1)
+        OpenAIProvider(api, "m").answer("Q?", EVIDENCE)
+        OpenAIEmbedding(api, "m", dimension=2).embed("text")
+        self.assertEqual(calls, [1, 1])
+
+
+class ConfigurationTests(unittest.TestCase):
+    def settings(self, **values):
+        with tempfile.TemporaryDirectory() as temporary:
+            return Settings.load(dotenv_path=Path(temporary) / "missing.env", environ={}, explicit={
+                "data_dir": temporary, "embedding_provider": "openai", "answer_provider": "openai",
+                "openai_base_url": BASE, "openai_api_key": KEY, "openai_requests_per_minute": 30, **values})
+
+    def test_one_configuration_selects_answers_and_search_without_revealing_the_key(self):
+        settings = self.settings()
+        self.assertIsInstance(build_embedding(settings), OpenAIEmbedding)
+        provider = build_answer_provider(settings, None)
+        self.assertIsInstance(provider, OpenAIProvider)
+        self.assertNotIn(KEY, json.dumps(settings.diagnostics()) + repr(settings))
+
+    def test_a_key_is_never_sent_over_an_unprotected_address(self):
+        for url in ("", "http://models.example.test/v1", "https://user:pass@models.example.test/v1",
+                    "ftp://models.example.test", "https://models.example.test/v1?x=1"):
+            with self.subTest(url=url), self.assertRaises(ConfigurationError):
+                self.settings(openai_base_url=url)
+        self.settings(openai_base_url="http://127.0.0.1:9000/v1")
+        with self.assertRaises(ConfigurationError):
+            self.settings(openai_requests_per_minute=-1)
+
+
+if __name__ == "__main__":
+    unittest.main()

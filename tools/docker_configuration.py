@@ -26,6 +26,12 @@ MODELS = {
                 'embedding_dimension': 1024, 'reranker_provider': 'bedrock',
                 'reranker_model': 'cohere.rerank-v3-5:0', 'answer_provider': 'bedrock',
                 'answer_model': 'us.anthropic.claude-haiku-5-5', 'answer_max_retries': 2},
+    # NVIDIA's hosted models, which allow 30 requests a minute.
+    'nvidia': {'openai_base_url': 'https://integrate.api.nvidia.com/v1', 'openai_requests_per_minute': 28,
+               'embedding_provider': 'openai', 'embedding_model': 'nvidia/nemotron-3.5-embed-1b',
+               'embedding_dimension': 2048, 'reranker_provider': 'none', 'answer_provider': 'openai',
+               'answer_model': 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'answer_max_retries': 2,
+               'answer_timeout_seconds': 120, 'answer_max_output_tokens': 4096},
     # Everything on this machine, from a retained models folder.
     'ollama': {'embedding_provider': 'ollama', 'embedding_model': 'bge-m3', 'embedding_dimension': 1024,
                'reranker_provider': 'none', 'answer_provider': 'ollama',
@@ -34,9 +40,12 @@ MODELS = {
     'diagnostic': {'embedding_provider': 'hash', 'embedding_dimension': 384, 'reranker_provider': 'none',
                    'answer_provider': 'extractive'},
 }
+# Choices that need an API key: the profile field naming its file, and the setting it fills.
+KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
+        'nvidia': ('nvidia_key_file', 'GRAPHMIND_OPENAI_API_KEY')}
 REQUIRED = {'schema_version', 'mode', 'models', 'project_name', 'secret_gid'}
 OPTIONAL = {'reader_host', 'identity_host', 'acme_email', 'smtp_file', 'google_file', 'models_dir',
-            'imports_dir', 'bedrock_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
+            'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
             'reranker_model', 'local_reranker', 'signup'}
 LOCAL_PORTS = (8000, 8001)
 
@@ -62,9 +71,9 @@ def hostname(value):
 
 
 def model_settings(profile):
-    """Settings for the chosen models, plus the Bedrock key when one is needed."""
+    """Settings for the chosen models, plus the API key when one is needed."""
     if profile['models'] not in MODELS:
-        raise ValueError('models must be bedrock, ollama or diagnostic')
+        raise ValueError('models must be bedrock, nvidia, ollama or diagnostic')
     values = dict(MODELS[profile['models']])
     for key in ('answer_model', 'embedding_model', 'reranker_model'):
         if profile.get(key) is not None:
@@ -75,16 +84,19 @@ def model_settings(profile):
         if profile['local_reranker'] is not True or profile['models'] != 'ollama':
             raise ValueError('local_reranker is true or false, and only with ollama models')
         values.update(reranker_provider='local', reranker_dir='/models/reranker')
-    key = None
+    secret = {}
     if profile['models'] == 'bedrock':
-        values['embedding_model_id'] = values['embedding_model']
         values['bedrock_region'] = profile.get('bedrock_region') or 'us-west-2'
-        if not profile.get('bedrock_key_file'):
-            raise ValueError('Bedrock needs bedrock_key_file, a private file holding only the API key')
-        key = Path(profile['bedrock_key_file']).read_text(encoding='utf-8').strip()
+    if profile['models'] in KEYS:
+        field, setting = KEYS[profile['models']]
+        values['embedding_model_id'] = values['embedding_model']
+        if not profile.get(field):
+            raise ValueError(f'These models need {field}, a private file holding only the API key')
+        key = Path(profile[field]).read_text(encoding='utf-8').strip()
         if not re.fullmatch(r'[\x21-\x7e]{20,4096}', key):
-            raise ValueError('The Bedrock key file must contain only the API key')
-    return values, key
+            raise ValueError('The key file must contain only the API key')
+        secret[setting] = key
+    return values, secret
 
 
 def endpoints(profile):
@@ -138,7 +150,7 @@ def render(profile, output):
     if not re.fullmatch(r'graphmind(?:-[a-z0-9][a-z0-9-]{0,39})?', profile['project_name']):
         raise ValueError('Use a new graphmind or graphmind-... Compose project')
     place = endpoints(profile)
-    models, bedrock_key = model_settings(profile)
+    models, model_secret = model_settings(profile)
     gid = profile['secret_gid']
     if type(gid) is not int or not 1 <= gid < 2**31:
         raise ValueError('secret_gid must be a non-root supplementary group ID')
@@ -169,8 +181,7 @@ def render(profile, output):
         'GRAPHMIND_IDENTITY_FLOW_SIGNING_KEY': secrets.token_urlsafe(48),
         'NEO4J_PASSWORD': secrets.token_urlsafe(36),
     }
-    if bedrock_key:
-        values['GRAPHMIND_BEDROCK_API_KEY'] = bedrock_key
+    values.update(model_secret)
     substitutions = {**values, 'GRAPHMIND_GOOGLE_CLIENT_ID': '', 'GRAPHMIND_GOOGLE_CLIENT_SECRET': ''}
     google = None
     if profile.get('google_file'):
@@ -199,7 +210,7 @@ def render(profile, output):
     toml = '[graphmind]\n' + ''.join(key + ' = ' + json.dumps(value) + '\n' for key, value in settings.items())
     reader_env = {key: value for key, value in values.items() if key != 'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'}
     admin_env = {key: values[key] for key in ('GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET', 'NEO4J_PASSWORD',
-                                              'GRAPHMIND_BEDROCK_API_KEY') if key in values}
+                                              *model_secret)}
     private_models, reranking = profile['models'] == 'ollama', bool(profile.get('local_reranker'))
     compose = {
         'COMPOSE_PROJECT_NAME': profile['project_name'], 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
