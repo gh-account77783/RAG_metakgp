@@ -25,7 +25,8 @@ on a laptop processor it took minutes per answer.
 
 ## Install
 
-On this computer only:
+On this computer only, [`setup.sh`](../../setup.sh) asks a few questions and does
+everything. The same by hand:
 
 ```sh
 python3 tools/docker_configuration.py --models nvidia --key-file ~/model.key ~/graphmind
@@ -46,7 +47,7 @@ package is checked against a recorded hash.
 
 Optional profile fields: `project_name`, `secret_gid`, `models_dir`, `imports_dir`, `answer_model`,
 `embedding_model`, `reranker_model`, `bedrock_region`, `google_file`,
-`smtp_file`, and `signup`. Public registration is off unless `signup` is true,
+`smtp_file`, `monitoring`, and `signup`. Public registration is off unless `signup` is true,
 which also needs `smtp_file`.
 
 ## Apps and people
@@ -74,6 +75,30 @@ gm admin status
 
 Access to Docker is full administration of the installation.
 
+## Charts
+
+Set up with `--monitoring` (or `"monitoring": true` in a profile) to add
+Prometheus and Grafana. Charts of questions, answer times, sentence checks and
+failures are at <http://localhost:3000>, on this computer only, also in public
+mode. Sign in as `admin` with the password in the configuration folder's
+`grafana-password` file. For a server, open a tunnel first:
+`ssh -L 3000:127.0.0.1:3000 your-server`.
+
+The figures hold counts and times, never names, questions or document text.
+
+## Repeated questions and request limits
+
+Redis keeps answers in memory for an hour. Asking exactly the same question again
+returns the same answer at once, unless a document, a setting or what the caller
+may see has changed. Any change to a document clears these answers, including the
+text they quote. Redis writes nothing to disk and is reachable only by this
+installation's containers.
+
+Each app and person may make 300 requests a minute; beyond that, calls get
+status 429. Change either in `reader.toml`, then run `gm restart reader worker`:
+`answer_cache_seconds` (0 turns it off) and `caller_requests_per_minute` (0 means
+no limit). Without Redis, questions are answered anew and the limits still hold.
+
 ## How it fits together
 
 One `gateway` container owns the network and publishes only the two ports above.
@@ -88,7 +113,7 @@ logged, because sign-in URLs can contain one-time codes.
 
 `gm down` keeps all data. `gm down --volumes` **deletes** it. Volumes are not
 backups: backup, restore, update and rollback are not yet qualified, and neither
-are host reboot, rate limiting or the public DNS, certificate and email path.
+are host reboot or the public DNS, certificate and email path.
 
 ## Checked so far
 
@@ -96,6 +121,12 @@ are host reboot, rate limiting or the public DNS, certificate and email path.
 apps, a person and an administrator signed in; neither app could reach the
 other's documents through the API, MCP or web pages; disabling an app ended its
 live token at once; and deleted text was gone from every data volume.
+
+Later the same day, same laptop, with no model: `setup.sh` from start to finish;
+signing in on the web and changing the one-time password; uploading, asking and
+deleting there, with uploading and deleting refused to an ordinary person; remembered
+answers and their clearing; request limits; answering with Redis stopped; and
+charts and figures unreachable without a password or from outside.
 
 ## Earlier bounded smoke - 26 October 2026
 

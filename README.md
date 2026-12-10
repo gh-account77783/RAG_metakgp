@@ -4,43 +4,49 @@ GraphMind is a self-hosted document RAG service backed by Chroma and a Neo4j doc
 
 ## Quick start
 
-Ask questions about your own documents from Python, with every sentence checked
-against its source. You need Linux, or Windows 11 with Ubuntu in WSL; Docker with
-Compose 2.24 or newer; Python 3.10 or newer with `venv` (on Ubuntu,
-`sudo apt install python3-venv`); and about 8 GB of free memory. You also need a key for hosted models: a trial key from
-[build.nvidia.com](https://build.nvidia.com), or an Amazon Bedrock key (then
-write `bedrock` for `nvidia` below). Passages from your documents are sent to
-that service, so start with something that is not private.
+Ask questions about your own documents, with every sentence checked against its
+source.
+
+You need Linux, or Windows 11 with Ubuntu; about 8 GB of free memory; and:
+
+- **Ubuntu, on Windows only.** Run `wsl --install -d Ubuntu-24.04` in PowerShell,
+  restart if asked, and open Ubuntu. Type everything below there.
+- **Docker** with Compose 2.24 or newer:
+  [install it](https://docs.docker.com/engine/install/ubuntu/).
+- **A model key**, for real answers: a trial key from
+  [build.nvidia.com](https://build.nvidia.com), or an Amazon Bedrock key. Passages
+  from your documents are sent to that service, so start with something that is
+  not private.
 
 ```sh
-git clone https://github.com/gh-account77783/RAG_metakgp.git
-cd RAG_metakgp
+git clone https://github.com/gh-account77783/RAG_metakgp.git ~/graphmind-source
+cd ~/graphmind-source
+./setup.sh
+```
 
-# 1. Save your model key: paste it, press Enter, then Ctrl+D.
-(umask 077; cat > ~/model.key)
+It asks which models to use and for your email address, then downloads, builds
+and starts everything, which takes several minutes the first time. Sign in at
+<http://localhost:8000> with the one-time password it prints, add files on the
+**Documents** page, and ask.
 
-# 2. Set up and start the server. The first start downloads and builds for several minutes.
-python3 tools/docker_configuration.py --models nvidia --key-file ~/model.key ~/graphmind
-~/graphmind/gm up -d --build
+Run `./setup.sh` again to start GraphMind later; `~/graphmind/gm down` stops it,
+and your documents stay. On Windows keep an Ubuntu window open: Windows stops
+Ubuntu, and the server in it, when none is.
 
-# 3. Create an app. This saves its private sign-in details.
+### Use it from your own program
+
+```sh
+# Create an app. This saves its private sign-in details.
 (umask 077; ~/graphmind/gm admin apps create demo > ~/demo-app.json)
 
-# 4. Install the client and ask about a folder of PDF, Word, text, Markdown or CSV files.
+# Install the Python client and ask about a folder of PDF, Word, text, Markdown or CSV files.
+sudo apt install python3-venv
 python3 -m venv ~/graphmind-client
 ~/graphmind-client/bin/pip install ./clients/python
 ~/graphmind-client/bin/python examples/ask_folder.py ~/demo-app.json ~/my-documents
 ```
 
-To use the web page instead, create an account with
-`~/graphmind/gm admin accounts create you@example.com --admin`, sign in at
-<http://localhost:8000> with the one-time password it prints, add files on the
-**Documents** page, and ask.
-
-Under WSL, keep an Ubuntu window open: Windows stops Ubuntu, and the server in
-it, when no window is open. Stop the server yourself with `~/graphmind/gm down`;
-your documents stay. To build your own app,
-see the [Python client](clients/python/README.md) and the
+See the [Python client](clients/python/README.md) and the
 [API guide](documentation/API.md). For a server, see the
 [Docker guide](deploy/docker/README.md).
 
