@@ -7,7 +7,7 @@
     "frontend/package-lock.json": "035f903232089dff05a739ee083032dc610f8e35feb05c56fd1a67c8cd393829",
     "frontend/tsconfig.json": "09ebb1ceed436c57d21bd57ea966e2d0065e38d14c0f8aa17011037d4d73097d",
     "frontend/vite.config.mjs": "9091056a6f870d7465efc77940e8616cd75c887fccb884873e3fc790e862919f",
-    "frontend/src/answer.ts": "d7d30c225cac54465d24730e2d9d3389846c10bdce4b31915ccfa5d8f3b1a9a1",
+    "frontend/src/answer.ts": "97a3fe0e59c17d4c0587f2e0af9395a5189d10ad6d873a7626d25cfd99b9acba",
     "frontend/src/api.ts": "d0677b85c6dc6f2f53dd4ae2a058933bc6e1d7146b1796ac9f7112898cdc6401",
     "frontend/src/components.tsx": "723b98e5922ae6c430b3a304b69d7c81022f09495808acdb26559d7db1d0654d",
     "frontend/src/documents.tsx": "66fb3808a392d6e6a27fcf4d21b94097a7c23af05068ae7809600a1b9c83dc3c",
@@ -17,7 +17,7 @@
     "frontend/src/assets.d.ts": "35d26ea66c86da9701e4f4b467913481ffeae910761cea34c775c5dacb7f8eaa"
   },
   "assets": {
-    "graphmind.js": "caefb9e24754f87807ce887050cb081970527608a2d4e98cd862d7e494a326a7",
+    "graphmind.js": "4675fd356354d235db8093489617d8dab4ab772b6a70a5027463d5f7bedf4a83",
     "graphmind.css": "ce73d432c0cfe46a8702739bbe2f845e2d4221878e34da4362382b7e76e7fc14",
     "THIRD_PARTY_NOTICES.txt": "5d624f66f40dab3105be29e8de068bafcd3503c387dfdc25ad903f749f27788b"
   },

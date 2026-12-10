@@ -24,5 +24,5 @@ test("the summary warns unless every sentence is supported", () => {
   assert.equal(supportSummary(parts(said("supported"))).warning, false);
   assert.deepEqual(supportSummary(parts(said("supported"), said("unsupported"), said("unchecked"))),
     {text: "1 sentence backed by sources · 1 not backed by the cited sources · 1 not checked.", warning: true});
-  assert.deepEqual(supportSummary(parts(said("unchecked"))), {text: "1 not checked.", warning: true});
+  assert.deepEqual(supportSummary(parts(said("unchecked"))), {text: "1 sentence not checked.", warning: true});
 });

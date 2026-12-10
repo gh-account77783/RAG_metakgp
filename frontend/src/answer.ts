@@ -22,8 +22,8 @@ export function supportSummary(parts: AnswerPart[]): {text: string; warning: boo
   if (!unsupported && !unchecked)
     return {text: parts.length === 1 ? "The sentence is backed by its sources."
       : `All ${plural(parts.length)} are backed by their sources.`, warning: false};
-  const found = [count("supported") && `${plural(count("supported"))} backed by sources`,
-    unsupported && `${unsupported} not backed by the cited sources`,
-    unchecked && `${unchecked} not checked`].filter(Boolean);
-  return {text: found.join(" · ") + ".", warning: true};
+  const found = [[count("supported"), "backed by sources"], [unsupported, "not backed by the cited sources"],
+    [unchecked, "not checked"]] as const;
+  return {text: found.filter(([number]) => number).map(([number, text], index) =>
+    `${index ? number : plural(number)} ${text}`).join(" · ") + ".", warning: true};
 }
