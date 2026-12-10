@@ -24,7 +24,7 @@ def command(arguments):
     if role == 'reader':
         return [*base, 'serve', '--host', '127.0.0.1', '--port', '18000']
     if role == 'worker':
-        return [*base, 'worker']
+        return [*base, 'worker', '--poll-seconds', '1']
     return [*base, *(extra or ['wizard'])]
 
 
