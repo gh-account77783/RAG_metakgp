@@ -14,11 +14,12 @@ class EngineRouter:
         retriever = self.retrievers.get(context.engine_id)
         if retriever is None:
             raise EngineUnavailableError("The selected engine is not configured")
-        if context.engine_id == "graphmind" and not context.document_ids:
+        scope_free = not context.document_ids and context.collection_ids is None
+        if context.engine_id == "graphmind" and scope_free:
             return retriever.retrieve(query)
         scoped = getattr(retriever, "retrieve_scoped", None)
         if scoped is not None:
             return scoped(query, context)
-        if context.document_ids:
+        if not scope_free:
             raise EngineUnavailableError("Document selection is not implemented by this engine")
         return retriever.retrieve(query)

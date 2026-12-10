@@ -6,6 +6,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from graphmind.access import HOST_ACCESS
 from graphmind.errors import DependencyUnavailableError, DocumentNotFoundError, UnsupportedFileError
 from graphmind.rag.components.contracts import QueryContext
 from graphmind.providers import ExtractiveProvider
@@ -89,7 +90,7 @@ class TreeNavigationTests(unittest.TestCase):
                 index = app.indexes.ready(submission.document.document_id, "tree_navigation")
                 self.assertIsNotNone(index)
                 self.assertEqual(index.source_version_id, submission.version.version_id)
-                result = ReaderService(app).ask("What is the Zephyr maintenance interval?",
+                result = ReaderService(app).ask("What is the Zephyr maintenance interval?", access=HOST_ACCESS,
                     engine_id="tree_navigation", document_ids=(submission.document.document_id,))
                 self.assertEqual(result["outcome"], "answer")
                 self.assertIn("47 days", result["answer"])
@@ -102,7 +103,7 @@ class TreeNavigationTests(unittest.TestCase):
                     self.assertEqual(repeated.job.job_id, submission.job.job_id)
                     self.assertEqual(restarted.indexes.ready(submission.document.document_id, "tree_navigation").index_id,
                                      index.index_id)
-                    self.assertIn("47 days", ReaderService(restarted).ask("Zephyr maintenance interval",
+                    self.assertIn("47 days", ReaderService(restarted).ask("Zephyr maintenance interval", access=HOST_ACCESS,
                         engine_id="tree_navigation", document_ids=(submission.document.document_id,))["answer"])
 
     def test_failed_pdf_replacement_keeps_the_previous_tree_and_delete_hides_then_cleans_it(self):
@@ -122,11 +123,11 @@ class TreeNavigationTests(unittest.TestCase):
                         app.jobs.run_job(replacement.job.job_id)
                 self.assertEqual(app.indexes.ready(first.document.document_id, "tree_navigation").index_id, head.index_id)
                 app.jobs.run_job(replacement.job.job_id)
-                self.assertIn("53 days", ReaderService(app).ask("Zephyr maintenance",
+                self.assertIn("53 days", ReaderService(app).ask("Zephyr maintenance", access=HOST_ACCESS,
                     engine_id="tree_navigation", document_ids=(first.document.document_id,))["answer"])
                 deletion = app.ingestion.prepare_delete(first.document.document_id)
                 with self.assertRaises(DocumentNotFoundError):
-                    ReaderService(app).search_documents("Zephyr maintenance", engine_id="tree_navigation",
+                    ReaderService(app).search_documents("Zephyr maintenance", access=HOST_ACCESS, engine_id="tree_navigation",
                                                          document_ids=(first.document.document_id,))
                 app.jobs.run_job(deletion.job.job_id)
                 self.assertFalse((app.artifacts.root / head.index_id).exists())

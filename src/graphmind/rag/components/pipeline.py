@@ -101,8 +101,8 @@ class AnswerService:
             },
         )
 
-    def _retrieve(self, question: str, context: QueryContext | None,
-                  cancel_event: threading.Event | None = None) -> list[Evidence]:
+    def _select(self, question: str, context: QueryContext | None,
+                cancel_event: threading.Event | None = None) -> list[Evidence]:
         if context is None:
             return self.retrieval.retrieve(question)
         scoped = getattr(self.retrieval, "retrieve_scoped", None)
@@ -110,9 +110,18 @@ class AnswerService:
             if cancel_event is not None:
                 context = replace(context, cancel_event=cancel_event)
             return scoped(question, context)
-        if context.engine_id != "graphmind" or context.document_ids:
+        if (context.engine_id != "graphmind" or context.document_ids
+                or context.collection_ids is not None):
             raise EngineUnavailableError("This reader selection is not available")
         return self.retrieval.retrieve(question)
+
+    def _retrieve(self, question: str, context: QueryContext | None,
+                  cancel_event: threading.Event | None = None) -> list[Evidence]:
+        evidence = self._select(question, context, cancel_event)
+        if context is not None:
+            # Engines already filter. Check again before any passage reaches a model.
+            self.sources.assert_readable((item.version_id for item in evidence), context.collection_ids)
+        return evidence
 
     def search(self, question: str, *, cancel_event: threading.Event | None = None,
                context: QueryContext | None = None) -> list[Evidence]:

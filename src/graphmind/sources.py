@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 import hashlib
 
-from .errors import DocumentNotFoundError, RetryableQueryError, SourceIntegrityError
+from .errors import DocumentNotFoundError, ManifestUnavailableError, RetryableQueryError, SourceIntegrityError
 from .files import FileStore
 from .metadata import MetadataStore
 from .rag.components.contracts import Document, Job, Version, VersionStatus
@@ -31,6 +31,13 @@ class SourceService:
         selected = set(version_ids)
         if selected and not selected <= self.metadata.active_version_ids():
             raise RetryableQueryError("A source version changed; retry")
+
+    def assert_readable(self, version_ids: Iterable[str], collection_ids: frozenset[str] | None) -> None:
+        """Fail closed if anything outside the caller's collections was selected."""
+        selected = set(version_ids)
+        if (collection_ids is not None and selected
+                and not selected <= self.metadata.active_version_ids(collection_ids)):
+            raise ManifestUnavailableError("Selected sources are outside the caller's collections")
 
     def active(self, document_id: str, version_id: str | None = None) -> tuple[Document, Version]:
         document = self.metadata.document(document_id)

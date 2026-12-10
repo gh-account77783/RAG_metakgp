@@ -40,14 +40,15 @@ class RetrievalService:
         self.sources = sources or SourceService(metadata)
 
     def retrieve(self, query: str) -> list[Evidence]:
-        return self._retrieve(query, ())
+        return self._retrieve(query, (), None)
 
     def retrieve_scoped(self, query, context):
         if context.engine_id != "graphmind":
             raise EngineUnavailableError("This backend serves GraphMind only")
-        return self._retrieve(query, context.document_ids)
+        return self._retrieve(query, context.document_ids, context.collection_ids)
 
-    def _retrieve(self, query: str, document_ids: tuple[str, ...]) -> list[Evidence]:
+    def _retrieve(self, query: str, document_ids: tuple[str, ...],
+                  collection_ids: frozenset[str] | None) -> list[Evidence]:
         if not query.strip():
             return []
         if len(query) > self.max_question_chars:
@@ -56,12 +57,15 @@ class RetrievalService:
             self.sources.active(identifier)
         if self.indexes is not None:
             versions = [self.metadata.version(item.source_version_id) for item in
-                        self.indexes.current("graphmind", revision="legacy-dense-reference-v1")]
+                        self.indexes.current("graphmind", revision="legacy-dense-reference-v1",
+                                             collection_ids=collection_ids)]
             versions = [item for item in versions if not document_ids or item.document_id in document_ids]
             if set(document_ids) - {item.document_id for item in versions}:
                 raise ManifestUnavailableError("Selected documents have no ready legacy GraphMind index")
             active_versions = {item.version_id for item in versions}
             active_fingerprints = {item.embedding_fingerprint for item in versions}
+        elif collection_ids is not None:
+            raise EngineUnavailableError("Collection access requires the index repository")
         elif document_ids:
             versions = [self.sources.active(identifier)[1] for identifier in document_ids]
             active_versions = {item.version_id for item in versions}

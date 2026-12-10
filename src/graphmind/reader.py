@@ -6,7 +6,8 @@ import threading
 from contextlib import closing
 from typing import Any
 
-from .errors import ReaderQueryError
+from .access import Access
+from .errors import DocumentNotFoundError, ReaderQueryError
 from .rag.components.contracts import Outcome, QueryContext
 from .sources import SourceService
 
@@ -21,26 +22,37 @@ class ReaderService:
     def _evidence(item: Any) -> dict[str, Any]:
         return item.as_dict()
 
-    def search_documents(self, query: str, *, limit: int = 8,
+    def _readable(self, document_id: str, version_id: str | None, access: Access):
+        """A document outside the caller's collections looks exactly like a missing one."""
+        document, version = self.sources.active(document_id, version_id)
+        if not access.can_read(document.collection_id):
+            raise DocumentNotFoundError("Document is unavailable")
+        return document, version
+
+    def _context(self, engine_id: str, document_ids, access: Access) -> QueryContext:
+        context = QueryContext(engine_id, document_ids, access.readable)
+        for identifier in context.document_ids:
+            self._readable(identifier, None, access)
+        return context
+
+    def search_documents(self, query: str, *, access: Access, limit: int = 8,
                          cancel_event: threading.Event | None = None,
                          engine_id: str = "graphmind", document_ids: tuple[str, ...] = ()) -> dict[str, Any]:
         if limit not in range(1, 21):
             raise ValueError("limit must be between 1 and 20")
-        context = QueryContext(engine_id, document_ids)
-        options = {"context": context} if engine_id != "graphmind" or document_ids else {}
-        evidence = self.application.answers.search(query, cancel_event=cancel_event, **options)[:limit]
+        evidence = self.application.answers.search(
+            query, cancel_event=cancel_event, context=self._context(engine_id, document_ids, access))[:limit]
         return {"query": query, "results": [self._evidence(item) for item in evidence]}
 
-    def ask(self, question: str, *, cancel_event: threading.Event | None = None,
+    def ask(self, question: str, *, access: Access, cancel_event: threading.Event | None = None,
             engine_id: str = "graphmind", document_ids: tuple[str, ...] = ()) -> dict[str, Any]:
-        context = QueryContext(engine_id, document_ids)
-        options = {"context": context} if engine_id != "graphmind" or document_ids else {}
-        result = self.application.answers.query(question, cancel_event=cancel_event, **options)
+        result = self.application.answers.query(
+            question, cancel_event=cancel_event, context=self._context(engine_id, document_ids, access))
         if result.outcome is Outcome.ERROR:
             raise ReaderQueryError(str(result.verification.get("error_code", "query_failed")))
         return result.as_dict()
 
-    def validate_result(self, result: dict[str, Any]) -> None:
+    def validate_result(self, result: dict[str, Any], *, access: Access) -> None:
         """Run again after asynchronous authorization checks, before delivery."""
         versions = {item["version_id"] for item in result.get("results", [])}
         versions.update(item["version_id"] for item in result.get("citations", []))
@@ -48,8 +60,9 @@ class ReaderService:
             versions.add(result["version_id"])
         versions.update(item["version_id"] for item in result.get("documents", []))
         self.sources.assert_current(versions)
+        self.sources.assert_readable(versions, access.readable)
 
-    def catalog(self) -> dict[str, Any]:
+    def catalog(self, *, access: Access) -> dict[str, Any]:
         from .rag.registry import ENGINE_CATALOG
         application = self.application
         configured = set(application.settings.enabled_engines)
@@ -72,7 +85,8 @@ class ReaderService:
                  for spec in ENGINE_CATALOG}
         documents = []
         for document in application.metadata.list_documents():
-            if document.deleted_at is not None or document.active_version_id is None:
+            if (document.deleted_at is not None or document.active_version_id is None
+                    or not access.can_read(document.collection_id)):
                 continue
             states = {}
             pending = application.indexes.for_document(document.document_id)
@@ -102,12 +116,12 @@ class ReaderService:
                     "max_documents": 16 if spec.engine_id == "graphmind" else 1,
                     "requires_document": spec.engine_id != "graphmind"} for spec in ENGINE_CATALOG],
                   "documents": documents}
-        self.validate_result(result)
+        self.validate_result(result, access=access)
         return result
 
-    def fetch_asset(self, document_id: str, *, version_id: str | None = None,
+    def fetch_asset(self, document_id: str, *, access: Access, version_id: str | None = None,
                     page_number: int | None = None) -> dict[str, Any]:
-        document, version = self.sources.active(document_id, version_id)
+        document, version = self._readable(document_id, version_id, access)
         if page_number is None:
             content = self.sources.snapshot(document_id, version.version_id).content
             media_type, attachment = "application/octet-stream", True
@@ -138,10 +152,11 @@ class ReaderService:
         self,
         document_id: str,
         *,
+        access: Access,
         version_id: str | None = None,
         max_chars: int | None = None,
     ) -> dict[str, Any]:
-        document, version = self.sources.active(document_id, version_id)
+        document, version = self._readable(document_id, version_id, access)
         selected_version = version.version_id
         requested_limit = self.max_fetch_chars if max_chars is None else max_chars
         if requested_limit < 1 or requested_limit > self.max_fetch_chars:

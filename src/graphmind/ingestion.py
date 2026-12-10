@@ -47,6 +47,14 @@ def _hash(value: bytes) -> str:
     return hashlib.sha256(value).hexdigest()
 
 
+def upload_name(value: str) -> str:
+    """Reduce a client-supplied file name to one safe display name."""
+    name = unicodedata.normalize("NFKC", value).replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if not name or len(name) > 200 or any(unicodedata.category(item).startswith("C") for item in name):
+        raise PathValidationError("The file needs a simple name of at most 200 characters")
+    return name
+
+
 def _within(path: Path, roots: tuple[Path, ...]) -> bool:
     for root in roots:
         try:
@@ -264,12 +272,36 @@ class IngestionService:
         return self.prepare_import(source)
 
     def prepare_import(self, source: Path, *, engines: tuple[str, ...] | None = None) -> ImportSubmission:
+        """Import one host file into the shared collection; its path is its identity."""
+        self._select_engines(engines)
+        resolved, raw, suffix = self._read_source(source)
+        return self._prepare(raw, suffix, engines, name=resolved.name,
+                             collection_id=self.settings.collection_id,
+                             source_key=_hash(os.path.normcase(str(resolved)).encode("utf-8")))
+
+    def prepare_upload(self, content: bytes, filename: str, *, collection_id: str) -> ImportSubmission:
+        """Import uploaded bytes. Within a collection the file name is the identity,
+        so uploading the same name again publishes a new version of that document."""
+        name = upload_name(filename)
+        suffix = Path(name).suffix.casefold()
+        if suffix not in SUPPORTED_MEDIA_TYPES:
+            raise UnsupportedFileError("Supported formats are PDF, DOCX, TXT, Markdown, and CSV")
+        if len(content) > self.settings.max_file_bytes:
+            raise DocumentTooLargeError("The file exceeds the configured byte limit")
+        key = _hash(f"upload\0{collection_id}\0{normalize_name(name)}".encode("utf-8"))
+        return self._prepare(content, suffix, None, name=name, collection_id=collection_id, source_key=key)
+
+    def _select_engines(self, engines: tuple[str, ...] | None) -> tuple[str, ...]:
         selected = tuple(sorted(set(self.settings.enabled_engines if engines is None else engines)))
         if not selected or set(selected) - set(self.settings.enabled_engines):
             raise EngineUnavailableError("Select one or more configured engines")
         if any(engine != "graphmind" and engine not in self.backends for engine in selected):
             raise EngineUnavailableError("A selected engine is not implemented or configured")
-        resolved, raw, suffix = self._read_source(source)
+        return selected
+
+    def _prepare(self, raw: bytes, suffix: str, engines: tuple[str, ...] | None, *, name: str,
+                 collection_id: str, source_key: str) -> ImportSubmission:
+        selected = self._select_engines(engines)
         require_storage(self.settings, additional_bytes=len(raw))
         if engines is None and suffix != ".pdf":
             selected = tuple(engine for engine in selected if engine == "graphmind")
@@ -279,7 +311,6 @@ class IngestionService:
             raise UnsupportedFileError("Tree and visual engines accept text-bearing PDFs only")
         extraction = self.extractor.extract(raw, suffix)
 
-        source_key = _hash(os.path.normcase(str(resolved)).encode("utf-8"))
         document_id = str(uuid.uuid5(uuid.UUID(self.installation_id), f"document:{source_key}"))
         existing = self.metadata.document_by_source_key(source_key)
         allow_restore = False
@@ -297,9 +328,9 @@ class IngestionService:
         created_at = existing.created_at if existing else utc_now()
         document = Document(
             document_id=document_id,
-            collection_id=self.settings.collection_id,
-            display_name=resolved.name,
-            normalized_name=normalize_name(resolved.name),
+            collection_id=collection_id,
+            display_name=name,
+            normalized_name=normalize_name(name),
             media_type=extraction.media_type,
             source_key=source_key,
             created_at=created_at,
@@ -528,6 +559,7 @@ class IngestionService:
             self.backend.vector.delete_document(self.installation_id, job.document_id)
         from .rag.graphmind.lexical import LexicalIndex
         LexicalIndex(self.indexes).delete_document(job)
+        self.metadata.purge_document_text(job)
         if self.artifacts is not None:
             self.artifacts.delete_document(job)
         if has_graphmind:

@@ -25,6 +25,7 @@ from pydantic import AnyHttpUrl
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
+from .access import Access, access_for
 from .config import Settings
 from .errors import (
     DocumentNotFoundError, GraphMindError, IdentityError, IdentityGrantRejectedError, IdentityResponseError,
@@ -162,12 +163,13 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
         response.delete_cookie(name, path="/", secure=settings.browser_cookie_secure)
 
 
-def _login_page() -> str:
+def _login_page(settings: Settings) -> str:
+    signup = ' <a class="button secondary" href="/signup">Create account</a>' if settings.signup_enabled else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>GraphMind</title>
 <link rel="stylesheet" href="{CSS_URL}"></head><body><main>
 <h1>GraphMind</h1><p>Sign in to search and ask questions over this installation's documents.</p>
-<p><a class="button" href="/login">Sign in</a> <a class="button secondary" href="/signup">Create account</a></p>
+<p><a class="button" href="/login">Sign in</a>{signup}</p>
 </main></body></html>"""
 
 
@@ -267,7 +269,8 @@ async def _browser_principal(
     if not token:
         return None
     principal = await authority.verify_token(token)
-    return (token, principal) if principal is not None else None
+    # A program has no browser session; it must call the API with its own token.
+    return (token, principal) if principal is not None and principal.kind == "person" else None
 
 
 def _same_identity(original: IdentityPrincipal, current: IdentityPrincipal) -> bool:
@@ -276,6 +279,7 @@ def _same_identity(original: IdentityPrincipal, current: IdentityPrincipal) -> b
         and original.email.casefold() == current.email.casefold()
         and original.client_id == current.client_id
         and original.issuer.rstrip("/") == current.issuer.rstrip("/")
+        and (original.kind, original.role) == (current.kind, current.role)
         and set(original.scopes) == set(current.scopes)
         and set(original.audience) == set(current.audience)
     )
@@ -439,8 +443,12 @@ def create_product_server(
             raise ToolError("authorization_denied")
         return access.token, principal
 
+    def access(principal: IdentityPrincipal) -> Access:
+        return access_for(principal, application.metadata, write_scope=settings.identity_write_scope)
+
     async def checked_result(token: str, principal: IdentityPrincipal, function, *args, **kwargs):
-        result = await reader_work(function, *args, **kwargs)
+        allowed = access(principal)
+        result = await reader_work(function, *args, access=allowed, **kwargs)
         try:
             _, state = await _post_work_identity(token, principal, selected_authority)
         except IdentityError as exc:
@@ -449,7 +457,7 @@ def create_product_server(
             raise ToolError("authentication_expired")
         if state == "revoked":
             raise ToolError("authorization_revoked")
-        reader.validate_result(result)
+        reader.validate_result(result, access=allowed)
         return result
 
     @server.tool(name="list_documents", structured_output=True)
@@ -556,7 +564,8 @@ def create_product_server(
 
     @server.custom_route("/signup", methods=["GET"])
     async def signup(request: Request) -> Response:
-        return await begin_login(request, signup=True)
+        # The identity server refuses registration as well; this only avoids a dead link.
+        return await begin_login(request, signup=settings.signup_enabled)
 
     @server.custom_route("/auth/callback", methods=["GET"])
     async def callback(request: Request) -> Response:
@@ -636,7 +645,7 @@ def create_product_server(
             return _error(503, "identity_unavailable", "Identity service is unavailable")
         if authenticated is None and request.cookies.get(REFRESH_COOKIE):
             return _resume_page(request, settings)
-        body = _login_page() if authenticated is None else _chat_page(authenticated[1].email)
+        body = _login_page(settings) if authenticated is None else _chat_page(authenticated[1].email)
         return _security_headers(HTMLResponse(body))
 
     async def browser_operation(request: Request, operation) -> Response:
@@ -649,12 +658,13 @@ def create_product_server(
                 return _error(401, "authentication_required", "Sign in again")
             payload = await _request_json(request, settings)
             token, principal = authenticated
-            result = await operation(payload)
+            allowed = access(principal)
+            result = await operation(payload, allowed)
             failure, renewed_tokens = await _authorize_browser_result(
                 request, token, principal, selected_authority, settings)
             if failure is not None:
                 return failure
-            reader.validate_result(result)
+            reader.validate_result(result, access=allowed)
             response = JSONResponse(result)
         except IdentityError:
             response = _error(503, "identity_unavailable", "Identity service is unavailable")
@@ -672,12 +682,12 @@ def create_product_server(
 
     @server.custom_route("/api/search", methods=["POST"])
     async def browser_search(request: Request) -> Response:
-        async def run(payload: dict[str, Any]):
+        async def run(payload: dict[str, Any], allowed: Access):
             query = payload.get("query")
             limit = payload.get("limit", 8)
             if not isinstance(query, str) or not isinstance(limit, int):
                 raise ValueError("Invalid search request")
-            return await reader_work(reader.search_documents, query, limit=limit, request=request,
+            return await reader_work(reader.search_documents, query, limit=limit, request=request, access=allowed,
                                      engine_id=payload.get("engine_id", "graphmind"),
                                      document_ids=payload.get("document_ids", ()))
 
@@ -685,17 +695,17 @@ def create_product_server(
 
     @server.custom_route("/api/catalog", methods=["POST"])
     async def browser_catalog(request: Request) -> Response:
-        async def run(payload):
-            return await reader_work(reader.catalog, request=request)
+        async def run(payload, allowed):
+            return await reader_work(reader.catalog, request=request, access=allowed)
         return await browser_operation(request, run)
 
     @server.custom_route("/api/ask", methods=["POST"])
     async def browser_ask(request: Request) -> Response:
-        async def run(payload: dict[str, Any]):
+        async def run(payload: dict[str, Any], allowed: Access):
             question = payload.get("question")
             if not isinstance(question, str):
                 raise ValueError("Invalid question")
-            return await reader_work(reader.ask, question, request=request,
+            return await reader_work(reader.ask, question, request=request, access=allowed,
                                      engine_id=payload.get("engine_id", "graphmind"),
                                      document_ids=payload.get("document_ids", ()))
 
@@ -711,9 +721,11 @@ def create_product_server(
                     return _resume_page(request, settings)
                 return _error(401, "authentication_required", "Sign in again")
             token, principal = authenticated
+            allowed = access(principal)
             result = await reader_work(
                 reader.fetch_document,
                 request.path_params["document_id"],
+                access=allowed,
                 version_id=request.query_params.get("version_id"),
                 request=request,
             )
@@ -721,7 +733,7 @@ def create_product_server(
                 request, token, principal, selected_authority, settings)
             if failure is not None:
                 return failure
-            reader.validate_result(result)
+            reader.validate_result(result, access=allowed)
             body = f"{result['display_name']}\n\n{result['text']}"
             response = PlainTextResponse(body)
         except IdentityError:
@@ -745,13 +757,14 @@ def create_product_server(
             if authenticated is None:
                 return _error(401, "authentication_required", "Sign in again")
             token, principal = authenticated
-            result = await reader_work(reader.fetch_asset, request.path_params["document_id"],
+            allowed = access(principal)
+            result = await reader_work(reader.fetch_asset, request.path_params["document_id"], access=allowed,
                 version_id=request.query_params.get("version_id"), page_number=page_number, request=request)
             failure, renewed_tokens = await _authorize_browser_result(
                 request, token, principal, selected_authority, settings)
             if failure is not None:
                 return failure
-            reader.validate_result(result)
+            reader.validate_result(result, access=allowed)
             response = Response(result["content"], media_type=result["media_type"])
             if result["attachment"]:
                 from urllib.parse import quote

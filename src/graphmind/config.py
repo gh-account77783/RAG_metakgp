@@ -84,6 +84,8 @@ _ENV_KEYS = {
     "GRAPHMIND_IDENTITY_ADMIN_CLIENT_ID": "identity_admin_client_id",
     "GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET": "identity_admin_client_secret",
     "GRAPHMIND_IDENTITY_REQUIRED_SCOPE": "identity_required_scope",
+    "GRAPHMIND_IDENTITY_WRITE_SCOPE": "identity_write_scope",
+    "GRAPHMIND_SIGNUP_ENABLED": "signup_enabled",
     "GRAPHMIND_IDENTITY_MCP_AUDIENCE": "identity_mcp_audience",
     "GRAPHMIND_IDENTITY_FLOW_SIGNING_KEY": "identity_flow_signing_key",
     "GRAPHMIND_IDENTITY_HTTP_TIMEOUT_SECONDS": "identity_http_timeout_seconds",
@@ -214,6 +216,8 @@ class Settings:
     identity_admin_client_id: str = "graphmind-admin"
     identity_admin_client_secret: str = field(default="", repr=False)
     identity_required_scope: str = "graphmind:read"
+    identity_write_scope: str = "graphmind:write"
+    signup_enabled: bool = False  # Public self-registration; administrators create accounts.
     identity_mcp_audience: str = "http://127.0.0.1:8000/mcp"
     identity_flow_signing_key: str = field(default="", repr=False)
     identity_http_timeout_seconds: int = 10
@@ -333,13 +337,14 @@ class Settings:
                 values[key] = int(values[key])
             except (TypeError, ValueError) as exc:
                 raise ConfigurationError(f"{key} must be an integer") from exc
-        if isinstance(values["browser_cookie_secure"], str):
-            lowered = str(values["browser_cookie_secure"]).strip().casefold()
-            if lowered not in {"true", "false", "1", "0", "yes", "no"}:
-                raise ConfigurationError("browser_cookie_secure must be true or false")
-            values["browser_cookie_secure"] = lowered in {"true", "1", "yes"}
-        else:
-            values["browser_cookie_secure"] = bool(values["browser_cookie_secure"])
+        for key in ("browser_cookie_secure", "signup_enabled"):
+            if isinstance(values[key], str):
+                lowered = str(values[key]).strip().casefold()
+                if lowered not in {"true", "false", "1", "0", "yes", "no"}:
+                    raise ConfigurationError(f"{key} must be true or false")
+                values[key] = lowered in {"true", "1", "yes"}
+            else:
+                values[key] = bool(values[key])
         for key in ("retrieval_min_vector_score", "query_queue_timeout_seconds"):
             try:
                 values[key] = float(values[key])
@@ -508,6 +513,7 @@ class Settings:
             ("identity_resource_client_id", self.identity_resource_client_id),
             ("identity_admin_client_id", self.identity_admin_client_id),
             ("identity_required_scope", self.identity_required_scope),
+            ("identity_write_scope", self.identity_write_scope),
         ):
             if not value.strip() or any(character.isspace() for character in value):
                 raise ConfigurationError(f"{label} must be a non-empty token")
@@ -641,6 +647,8 @@ class Settings:
                 "<configured>" if self.identity_admin_client_secret else "<missing>"
             ),
             "identity_required_scope": self.identity_required_scope,
+            "identity_write_scope": self.identity_write_scope,
+            "signup_enabled": self.signup_enabled,
             "identity_mcp_audience": self.identity_mcp_audience,
             "identity_flow_signing_key": (
                 "<configured>" if self.identity_flow_signing_key else "<missing>"

@@ -73,3 +73,5 @@ class LexicalIndex:
                 """DELETE FROM graphmind_lexical WHERE index_id IN
                    (SELECT i.index_id FROM engine_indexes i JOIN versions v ON v.version_id=i.source_version_id
                     WHERE v.document_id=?)""", (job.document_id,))
+            # FTS5 keeps deleted words in its index segments until they merge.
+            connection.execute("INSERT INTO graphmind_lexical(graphmind_lexical) VALUES('optimize')")

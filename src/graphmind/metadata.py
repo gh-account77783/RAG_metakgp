@@ -13,6 +13,7 @@ from typing import Iterator, Sequence
 
 from .rag.components.contracts import Chunk, Document, Job, JobStatus, Version, VersionStatus
 from .errors import (
+    CollectionConflictError,
     DocumentBusyError,
     DocumentNotFoundError,
     JobQueueFullError,
@@ -26,7 +27,7 @@ from .errors import (
 )
 
 
-CURRENT_SCHEMA_VERSION = 4
+CURRENT_SCHEMA_VERSION = 5
 
 
 def utc_now() -> str:
@@ -151,6 +152,22 @@ CREATE VIRTUAL TABLE graphmind_lexical USING fts5(
 );
 """
 
+# Every document imported before collections existed came from the host operator,
+# so its collection is shared. Text of already deleted documents is removed.
+_MIGRATION_5 = """
+CREATE TABLE collections (
+    collection_id TEXT PRIMARY KEY,
+    owner TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(owner, name)
+);
+INSERT INTO collections(collection_id, owner, name, created_at)
+    SELECT collection_id, '', collection_id, MIN(created_at) FROM documents GROUP BY collection_id;
+DELETE FROM chunks WHERE document_id IN
+    (SELECT document_id FROM documents WHERE deleted_at IS NOT NULL);
+"""
+
 
 def _job_input(job: Job) -> str:
     try:
@@ -186,6 +203,8 @@ class MetadataStore:
             raise ManifestUnavailableError(f"Cannot open metadata store: {self.path}") from exc
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
+        # Overwrite deleted content instead of leaving it in free database pages.
+        connection.execute("PRAGMA secure_delete = ON")
         connection.execute(f"PRAGMA busy_timeout = {self.busy_timeout_ms}")
         return connection
 
@@ -235,6 +254,9 @@ class MetadataStore:
                 if current < 4:
                     _execute_script(connection, _MIGRATION_4)
                     connection.execute("PRAGMA user_version = 4")
+                if current < 5:
+                    _execute_script(connection, _MIGRATION_5)
+                    connection.execute("PRAGMA user_version = 5")
                 connection.commit()
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
@@ -264,6 +286,29 @@ class MetadataStore:
             (value, utc_now()),
         )
         return value
+
+    def register_collection(self, collection_id: str, owner: str, name: str) -> None:
+        """Record a collection once; an existing id keeps its original owner."""
+        with self.transaction() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO collections(collection_id, owner, name, created_at) VALUES (?, ?, ?, ?)",
+                (collection_id, owner, name, utc_now()),
+            )
+            row = connection.execute(
+                "SELECT owner FROM collections WHERE collection_id = ?", (collection_id,)
+            ).fetchone()
+            if row is None or row["owner"] != owner:
+                raise CollectionConflictError("A collection with that name or identifier already exists")
+
+    def collections(self, owner: str) -> list[dict[str, str]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT collection_id, name, created_at FROM collections WHERE owner = ? ORDER BY name", (owner,)
+            ).fetchall()
+        return [{key: str(row[key]) for key in ("collection_id", "name", "created_at")} for row in rows]
+
+    def collection_ids(self, owner: str) -> frozenset[str]:
+        return frozenset(item["collection_id"] for item in self.collections(owner))
 
     def put_document(self, document: Document, *, allow_restore: bool = False) -> Document:
         with self.transaction() as connection:
@@ -458,20 +503,39 @@ class MetadataStore:
             from .rag.components.indexes import IndexRepository
             IndexRepository(self).publish_source_heads(connection, job)
 
-    def active_version_ids(self) -> set[str]:
+    def active_version_ids(self, collection_ids: frozenset[str] | None = None) -> set[str]:
+        return set(self.active_documents(collection_ids))
+
+    def active_documents(self, collection_ids: frozenset[str] | None = None) -> dict[str, str]:
+        """Map each active version to its document, optionally within some collections."""
+        scope, values = "", ()
+        if collection_ids is not None:
+            scope = f" AND d.collection_id IN ({','.join('?' for _ in collection_ids)})"
+            values = tuple(sorted(collection_ids))
         try:
             with self.connection() as connection:
                 rows = connection.execute(
-                    """
-                    SELECT d.active_version_id
+                    f"""
+                    SELECT d.active_version_id, d.document_id
                     FROM documents d
                     JOIN versions v ON v.version_id = d.active_version_id
-                    WHERE d.deleted_at IS NULL AND v.status = 'ready'
-                    """
+                    WHERE d.deleted_at IS NULL AND v.status = 'ready'{scope}
+                    """, values
                 ).fetchall()
         except sqlite3.Error as exc:
             raise ManifestUnavailableError("Cannot read the active document manifest") from exc
-        return {str(row[0]) for row in rows}
+        return {str(row[0]): str(row[1]) for row in rows}
+
+    def purge_document_text(self, job: Job) -> None:
+        """Remove every extracted passage of a document that is being deleted."""
+        with self.transaction() as connection:
+            self._assert_job_lease(connection, job)
+            row = connection.execute(
+                "SELECT deleted_at FROM documents WHERE document_id = ?", (job.document_id,)
+            ).fetchone()
+            if job.operation != "delete_document" or row is None or row["deleted_at"] is None:
+                raise JobInputError("Text cleanup requires a document deletion job")
+            connection.execute("DELETE FROM chunks WHERE document_id = ?", (job.document_id,))
 
     def active_embedding_fingerprints(self) -> set[str]:
         try:

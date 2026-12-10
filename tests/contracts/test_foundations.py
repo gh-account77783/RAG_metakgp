@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlparse
 
+from graphmind.access import HOST_ACCESS
 from graphmind.domain import Chunk, Document, Evidence, JobStatus, VersionStatus
 from graphmind.embeddings import HashEmbedding, OllamaEmbedding
 from graphmind.errors import (
@@ -112,7 +113,7 @@ class AccountFoundationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({name for name, value in attributes.items() if value.get("required")}, {"email"})
         self.assertNotIn("firstName", attributes)
         self.assertNotIn("lastName", attributes)
-        for name in ("graphmind_status", "graphmind_deleted_at", "graphmind_credential_epoch"):
+        for name in ("graphmind_status", "graphmind_role", "graphmind_deleted_at", "graphmind_credential_epoch"):
             self.assertEqual(attributes[name]["permissions"], {"view": ["admin"], "edit": ["admin"]})
 
     def test_realm_resource_audience_is_custom_url_without_client_override(self):
@@ -239,7 +240,7 @@ class ReaderFoundationTests(unittest.TestCase):
 
                     app.metadata.iter_chunks_for_version = changing_chunks
                     with self.assertRaises(RetryableQueryError):
-                        ReaderService(app).fetch_document(submission.document.document_id)
+                        ReaderService(app).fetch_document(submission.document.document_id, access=HOST_ACCESS)
 
     def test_fetch_streams_only_necessary_chunks_and_closes_iterator(self):
         app = FakeApplication()
@@ -253,7 +254,7 @@ class ReaderFoundationTests(unittest.TestCase):
                 closed.append(True)
 
         app.metadata.iter_chunks_for_version = chunks
-        result = ReaderService(app, max_fetch_chars=30).fetch_document("doc-opaque")
+        result = ReaderService(app, max_fetch_chars=30).fetch_document("doc-opaque", access=HOST_ACCESS)
         self.assertEqual(len(result["text"]), 30)
         self.assertTrue(result["truncated"])
         self.assertEqual(closed, [True])
@@ -273,7 +274,7 @@ class ReaderFoundationTests(unittest.TestCase):
 
                 app.graph.expand = tombstone
                 with self.assertRaises(RetryableQueryError):
-                    ReaderService(app).search_documents("cerulean")
+                    ReaderService(app).search_documents("cerulean", access=HOST_ACCESS)
 
     def test_adapter_rechecks_versions_after_authorization(self):
         app = FakeApplication()
@@ -327,7 +328,7 @@ class ReaderFoundationTests(unittest.TestCase):
 
         def search():
             try:
-                reader.search_documents("first", cancel_event=cancelled)
+                reader.search_documents("first", access=HOST_ACCESS, cancel_event=cancelled)
             except QueryCancelledError as error:
                 failures.append(error.code)
 
@@ -337,7 +338,7 @@ class ReaderFoundationTests(unittest.TestCase):
             self.assertTrue(entered.wait(2))
             self.assertEqual(answers.query("second").verification["error_code"], "query_capacity_exceeded")
             with self.assertRaises(QueryCapacityError):
-                reader.search_documents("third")
+                reader.search_documents("third", access=HOST_ACCESS)
             cancelled.set()
         finally:
             release.set()
@@ -644,7 +645,7 @@ class AdapterCapacityTests(unittest.IsolatedAsyncioTestCase):
             entered, release, finished = threading.Event(), threading.Event(), threading.Event()
             signals = []
 
-            def query(question, *, cancel_event):
+            def query(question, *, cancel_event, context):
                 signals.append(cancel_event)
                 entered.set()
                 try:

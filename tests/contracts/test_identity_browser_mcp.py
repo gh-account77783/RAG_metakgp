@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 from starlette.testclient import TestClient
 
+from graphmind.access import HOST_ACCESS
 from graphmind.config import Settings
 from graphmind.domain import (
     AdapterStatus,
@@ -174,15 +175,15 @@ class FlowAndConfigurationTests(unittest.TestCase):
 class ReaderContractTests(unittest.TestCase):
     def test_search_ask_and_active_only_bounded_fetch(self) -> None:
         reader = ReaderService(FakeApplication(), max_fetch_chars=30)
-        search = reader.search_documents("safe", limit=1)
+        search = reader.search_documents("safe", access=HOST_ACCESS, limit=1)
         self.assertEqual(search["results"][0]["document_id"], "doc-opaque")
-        answer = reader.ask("question")
+        answer = reader.ask("question", access=HOST_ACCESS)
         self.assertEqual(answer["answer"], "Grounded answer")
-        fetched = reader.fetch_document("doc-opaque", max_chars=30)
+        fetched = reader.fetch_document("doc-opaque", access=HOST_ACCESS, max_chars=30)
         self.assertTrue(fetched["truncated"])
         self.assertLessEqual(len(fetched["text"]), 30)
         with self.assertRaises(DocumentNotFoundError):
-            reader.fetch_document("doc-opaque", version_id="stale-version")
+            reader.fetch_document("doc-opaque", access=HOST_ACCESS, version_id="stale-version")
 
 
 class BrowserAndMCPContractTests(unittest.TestCase):
@@ -201,7 +202,7 @@ class BrowserAndMCPContractTests(unittest.TestCase):
         with TestClient(self.app, base_url=self.settings.public_base_url) as client:
             landing = client.get("/")
             self.assertEqual(landing.status_code, 200)
-            self.assertIn("Create account", landing.text)
+            self.assertNotIn("Create account", landing.text)  # Self-signup is off by default.
             self.assertNotIn("reader+", landing.text)
 
             login = client.get("/login", follow_redirects=False)
@@ -353,7 +354,7 @@ class BrowserAndMCPContractTests(unittest.TestCase):
                 encoding="utf-8"
             )
         )
-        self.assertTrue(realm["registrationAllowed"])
+        self.assertFalse(realm["registrationAllowed"])
         self.assertTrue(realm["verifyEmail"])
         self.assertFalse(realm["resetPasswordAllowed"])
         google = next(item for item in realm["identityProviders"] if item["alias"] == "google")

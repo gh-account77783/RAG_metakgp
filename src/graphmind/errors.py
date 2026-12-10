@@ -57,6 +57,10 @@ class DocumentNotFoundError(GraphMindError):
     code = "document_not_found"
 
 
+class CollectionConflictError(GraphMindError):
+    code = "collection_conflict"
+
+
 class SourceIntegrityError(GraphMindError):
     code = "source_integrity_error"
 

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from starlette.testclient import TestClient
+from graphmind.access import HOST_ACCESS
 from graphmind.embeddings import HashEmbedding
 from graphmind.domain import AdapterStatus
 from graphmind.product_server import create_product_server, ACCESS_COOKIE, CSRF_COOKIE
@@ -44,7 +45,7 @@ class ReaderSourceTests(unittest.TestCase):
                 with patch.object(application, "engine_readiness", return_value={
                     "tree_navigation": (AdapterStatus("fixture-tree", True, "ready"),),
                 }):
-                    catalog = reader.catalog()
+                    catalog = reader.catalog(access=HOST_ACCESS)
                 self.assertTrue(catalog["documents"][0]["engines"]["tree_navigation"]["ready"])
                 self.assertIn(catalog["documents"][0]["engines"]["multimodal"]["state"],
                               {"not_indexed", "unavailable"})
@@ -97,4 +98,4 @@ class ReaderSourceTests(unittest.TestCase):
                     self.assertEqual(denied.json()["error"], "authorization_revoked")
                     self.assertNotIn(original, denied.content)
                 deletion = application.ingestion.prepare_delete(identifier)
-                self.assertEqual(reader.catalog()["documents"], [])
+                self.assertEqual(reader.catalog(access=HOST_ACCESS)["documents"], [])

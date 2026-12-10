@@ -161,6 +161,8 @@ class QueryContext:
     """Reader selection only; identity and source eligibility remain shared."""
     engine_id: str = "graphmind"
     document_ids: tuple[str, ...] = ()
+    # Collections the caller may read; None is the host operator only.
+    collection_ids: frozenset[str] | None = None
     cancel_event: Any = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -171,4 +173,6 @@ class QueryContext:
                 or any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)
                        for value in self.document_ids)):
             raise ValueError("Invalid document selection")
+        if self.collection_ids is not None and not isinstance(self.collection_ids, frozenset):
+            raise ValueError("Invalid collection scope")
         object.__setattr__(self, "document_ids", tuple(dict.fromkeys(self.document_ids)))

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .access import SHARED_OWNER
 from .config import Settings
 from .rag.components.contracts import AdapterStatus
 from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaEmbedding
@@ -73,6 +74,7 @@ class GraphMindApplication:
         self.metadata = metadata or MetadataStore(settings.sqlite_path)
         self.metadata.migrate()
         self.installation_id = self.metadata.installation_id()
+        self.metadata.register_collection(settings.collection_id, SHARED_OWNER, settings.collection_id)
         if embedding is not None:
             self.embedding = embedding
         elif vector is not None and hasattr(vector, "embedding"):

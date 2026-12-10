@@ -203,27 +203,32 @@ class HybridGraphMind:
     def retrieve_scoped(self, query, context):
         if context.engine_id != "graphmind":
             raise EngineUnavailableError("This backend serves GraphMind only")
-        return self.retrieve(query, document_ids=context.document_ids)
+        return self.retrieve(query, document_ids=context.document_ids,
+                             collection_ids=context.collection_ids)
 
-    def retrieve(self, query: str, *, document_ids: tuple[str, ...] = ()) -> list[Evidence]:
+    def retrieve(self, query: str, *, document_ids: tuple[str, ...] = (),
+                 collection_ids: frozenset[str] | None = None) -> list[Evidence]:
         if not query.strip():
             return []
         if len(query) > self.max_question_chars:
             raise QueryBudgetError("Question exceeds the configured character budget")
         for identifier in document_ids:
             self.sources.active(identifier)
-        heads = {item.index_id: item for item in self.indexes.current("graphmind", revision=REVISION)}
+        # Keyword, vector and reference search all start from these heads, so this
+        # one filter confines the whole search to what the caller may read.
+        heads = {item.index_id: item for item in
+                 self.indexes.current("graphmind", revision=REVISION, collection_ids=collection_ids)}
+        documents = self.indexes.metadata.active_documents(collection_ids)
         if document_ids:
             heads = {key: item for key, item in heads.items()
-                     if self.indexes.metadata.version(item.source_version_id).document_id in document_ids}
-            if set(document_ids) - {self.indexes.metadata.version(item.source_version_id).document_id
-                                    for item in heads.values()}:
+                     if documents.get(item.source_version_id) in document_ids}
+            if set(document_ids) - {documents.get(item.source_version_id) for item in heads.values()}:
                 raise ManifestUnavailableError("Selected documents have no ready hybrid index")
         expected = self.recipe().fingerprint
         if any(item.recipe.fingerprint != expected for item in heads.values()):
             raise EmbeddingMismatchError("Active GraphMind recipes differ; reindex explicitly")
         if not heads:
-            if self.indexes.metadata.active_version_ids():
+            if documents:
                 raise ManifestUnavailableError("GraphMind hybrid indexes have not been built")
             return []
         cache = {}
@@ -244,7 +249,7 @@ class HybridGraphMind:
         targets = self.graph.reference_targets(self.installation_id,
             [item["origin_chunk_id"] for item in chosen], active_version_ids=source_versions, limit=self.graph_limit)
         target_heads = {key: value for key, value in heads.items()
-                        if self.indexes.metadata.version(value.source_version_id).document_id in targets}
+                        if documents.get(value.source_version_id) in targets}
         linked = self._pool(query, target_heads, cache, references=True) if target_heads else []
         linked_ids = {item["unit_id"] for item in linked}
         evidence, seen, counts = [], set(), {}

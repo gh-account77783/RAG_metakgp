@@ -199,15 +199,21 @@ class IndexRepository:
                      AND d.deleted_at IS NULL AND v.status='ready' AND i.status='ready'""",
                 (document_id, engine_id)).fetchone())
 
-    def current(self, engine_id: str, *, revision: str | None = None) -> list[EngineIndex]:
+    def current(self, engine_id: str, *, revision: str | None = None,
+                collection_ids: frozenset[str] | None = None) -> list[EngineIndex]:
+        scope, values = "", ()
+        if collection_ids is not None:
+            scope = f" AND d.collection_id IN ({','.join('?' for _ in collection_ids)})"
+            values = tuple(sorted(collection_ids))
         with self.metadata.connection() as connection:
             rows = connection.execute(
-                """SELECT i.* FROM engine_index_heads h JOIN engine_indexes i ON i.index_id=h.index_id
+                f"""SELECT i.* FROM engine_index_heads h JOIN engine_indexes i ON i.index_id=h.index_id
                    JOIN versions v ON v.version_id=i.source_version_id
                    JOIN documents d ON d.document_id=h.document_id
                    WHERE h.engine_id=? AND i.engine_id=h.engine_id AND v.document_id=d.document_id
                      AND d.active_version_id=v.version_id AND d.deleted_at IS NULL
-                     AND v.status='ready' AND i.status='ready' ORDER BY d.document_id""", (engine_id,))
+                     AND v.status='ready' AND i.status='ready'{scope} ORDER BY d.document_id""",
+                (engine_id, *values))
             result = [self._record(row) for row in rows]
         return [item for item in result if revision is None or item.recipe.revision == revision]
 
