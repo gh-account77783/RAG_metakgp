@@ -54,7 +54,7 @@ class HybridGraphMind:
         A document may exceed its half only when places are left over, so a
         question about one long document still gets a full set of passages.
         """
-        per_document = max(1, limit // 2)
+        per_document = (limit + 1) // 2
         chosen, spare, seen, counts = [], [], set(), {}
         for item in items:
             identity = key(item)
