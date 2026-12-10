@@ -13,7 +13,7 @@ import time
 from contextlib import suppress
 from contextvars import ContextVar
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -26,11 +26,11 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from .access import Access, access_for
-from .api import API_PREFIX, create_api, error as api_error
+from .api import API_PREFIX, create_api, error as api_error, problem
 from .config import Settings
 from .errors import (
-    DocumentNotFoundError, GraphMindError, IdentityError, IdentityGrantRejectedError, IdentityResponseError,
-    QueryCapacityError, RetryableQueryError,
+    AuthorizationDeniedError, DocumentNotFoundError, DocumentTooLargeError, GraphMindError, IdentityError,
+    IdentityGrantRejectedError, IdentityResponseError, QueryCapacityError, RetryableQueryError,
 )
 from .identity import (
     FlowCookieSigner,
@@ -39,6 +39,7 @@ from .identity import (
     KeycloakAuthority,
     new_browser_flow,
 )
+from .library import DocumentLibrary
 from .reader import ReaderService
 from .web.assets import CSS, JAVASCRIPT, NOTICES
 
@@ -77,7 +78,8 @@ class GraphMindTokenVerifier(TokenVerifier):
 
 
 _ROUTES = {"/", "/login", "/signup", "/auth/callback", "/auth/refresh", "/logout",
-           "/api/ask", "/api/search", "/api/catalog", "/health/live", "/health/ready", "/mcp",
+           "/api/ask", "/api/search", "/api/catalog", "/api/documents", "/api/documents/delete", "/api/upload",
+           "/health/live", "/health/ready", "/mcp",
            "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
            "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/openapi.json"}
 
@@ -220,6 +222,19 @@ async def _request_json(request: Request, settings: Settings) -> dict[str, Any]:
     return payload
 
 
+async def _request_file(request: Request, limit: int) -> bytes:
+    declared = request.headers.get("content-length", "")
+    body = bytearray()
+    if not declared.isdecimal() or int(declared) <= limit:
+        async for chunk in request.stream():
+            if len(chunk) > limit - len(body):
+                break
+            body.extend(chunk)
+        else:
+            return bytes(body)
+    raise DocumentTooLargeError("The file exceeds the configured byte limit")
+
+
 def _valid_csrf(request: Request, settings: Settings) -> bool:
     if request.headers.get("origin") != settings.public_base_url.rstrip("/"):
         return False
@@ -246,8 +261,7 @@ def _resume_page(request: Request, settings: Settings) -> Response:
 
 def _query_error(exc: GraphMindError) -> Response:
     code = exc.code
-    status = 503
-    message = "A required service is unavailable; retry"
+    status, message = problem(exc)
     if code in {"invalid_request", "query_budget_exceeded"}:
         status, message = 400, "Request exceeds the allowed query budget"
     elif code in {"invalid_provider_response", "invalid_embedding_response"}:
@@ -390,6 +404,7 @@ def create_product_server(
     selected_authority = authority or KeycloakAuthority(settings)
     verifier = GraphMindTokenVerifier(selected_authority, settings)
     reader = ReaderService(application, max_fetch_chars=settings.browser_max_fetch_chars)
+    library = DocumentLibrary(application)
     offload_slots = threading.BoundedSemaphore(settings.max_concurrent_queries + settings.max_queued_queries)
 
     async def reader_work(function, *args, request: Request | None = None, **kwargs):
@@ -662,7 +677,7 @@ def create_product_server(
         body = _login_page(settings) if authenticated is None else _chat_page(authenticated[1].email)
         return _security_headers(HTMLResponse(body))
 
-    async def browser_operation(request: Request, operation) -> Response:
+    async def browser_operation(request: Request, operation, *, json_body: bool = True) -> Response:
         if not _valid_csrf(request, settings):
             return _error(403, "csrf_denied", "Request origin or CSRF token is invalid")
         renewed_tokens = None
@@ -670,7 +685,7 @@ def create_product_server(
             authenticated = await _browser_principal(request, selected_authority)
             if authenticated is None:
                 return _error(401, "authentication_required", "Sign in again")
-            payload = await _request_json(request, settings)
+            payload = await _request_json(request, settings) if json_body else {}
             token, principal = authenticated
             allowed = access(principal)
             result = await operation(payload, allowed)
@@ -680,6 +695,8 @@ def create_product_server(
                 return failure
             reader.validate_result(result, access=allowed)
             response = JSONResponse(result)
+        except AuthorizationDeniedError as exc:
+            response = _query_error(exc)
         except IdentityError:
             response = _error(503, "identity_unavailable", "Identity service is unavailable")
         except DocumentNotFoundError:
@@ -723,6 +740,33 @@ def create_product_server(
                                      engine_id=payload.get("engine_id", "graphmind"),
                                      document_ids=payload.get("document_ids", ()))
 
+        return await browser_operation(request, run)
+
+    @server.custom_route("/api/documents", methods=["POST"])
+    async def browser_library(request: Request) -> Response:
+        async def run(payload, allowed):
+            groups = await reader_work(library.by_collection, allowed)
+            return {"can_upload": allowed.writable is None, "collections": groups}
+        return await browser_operation(request, run)
+
+    @server.custom_route("/api/upload", methods=["POST"])
+    async def browser_upload(request: Request) -> Response:
+        async def run(_, allowed):
+            target = library.check_target(request.query_params.get("collection_id") or settings.collection_id, allowed)
+            name = unquote(request.headers.get("x-graphmind-filename", ""), errors="strict")
+            content = await _request_file(request, settings.max_file_bytes)
+            with library.upload_slot():
+                return await reader_work(library.add, content, name, target)
+        return await browser_operation(request, run, json_body=False)
+
+    @server.custom_route("/api/documents/delete", methods=["POST"])
+    async def browser_delete(request: Request) -> Response:
+        async def run(payload, allowed):
+            identifier = payload.get("document_id")
+            if not isinstance(identifier, str):
+                raise ValueError("Invalid document")
+            library.check_removable(identifier, allowed)
+            return await reader_work(library.remove, identifier)
         return await browser_operation(request, run)
 
     @server.custom_route("/documents/{document_id}", methods=["GET"])
@@ -851,5 +895,5 @@ def create_product_server(
         max_request_body_size=settings.browser_max_request_bytes,
         transport_security=_transport_security(settings),
     )
-    app.mount(API_PREFIX, create_api(settings, application, reader, selected_authority, reader_work))
+    app.mount(API_PREFIX, create_api(settings, library, reader, selected_authority, reader_work))
     return server, ProductBoundary(app, verifier)

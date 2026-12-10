@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import uuid
 from typing import Any, Literal
 
@@ -16,10 +15,11 @@ from starlette.exceptions import HTTPException
 from .access import Access, access_for
 from .config import Settings
 from .errors import (
-    AuthorizationDeniedError, CollectionNotFoundError, DocumentNotFoundError, GraphMindError, IdentityError,
-    JobNotFoundError, QueryCapacityError,
+    AuthorizationDeniedError, CollectionNotFoundError, GraphMindError, IdentityError,
+    JobNotFoundError,
 )
 from .identity import IdentityAuthority, IdentityPrincipal
+from .library import DocumentLibrary, job_view
 from .reader import ReaderService
 
 API_PREFIX = "/v1"
@@ -56,6 +56,13 @@ def error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
     if status == 503:
         headers["Retry-After"] = "5"
     return JSONResponse({"error": {"code": code, "message": message, **extra}}, status_code=status, headers=headers)
+
+
+def problem(exc: GraphMindError) -> tuple[int, str]:
+    """The status and message a caller may see. Nothing about the installation."""
+    status = _STATUS.get(exc.code, 503)
+    return status, str(exc) if exc.code in _SAFE_MESSAGES else (
+        "The request was rejected" if status < 500 else "A required service is unavailable; retry")
 
 
 class Model(BaseModel):
@@ -250,20 +257,17 @@ class ApiBoundary:
         return None
 
 
-def create_api(settings: Settings, application: Any, reader: ReaderService, authority: IdentityAuthority,
+def create_api(settings: Settings, library: DocumentLibrary, reader: ReaderService, authority: IdentityAuthority,
                run: Any) -> ApiBoundary:
     """Build the API. ``run`` executes blocking work within the server's capacity."""
-    metadata = application.metadata
-    uploads = threading.BoundedSemaphore(1)  # Parsing is memory-hungry; one file at a time.
+    metadata = library.metadata
     api = FastAPI(title="GraphMind", version="1", docs_url=None, redoc_url=None, responses=_ERRORS,
                   dependencies=[Depends(HTTPBearer(auto_error=False, description="An app's access token"))],
                   description="Upload documents and get answers with exact sources and a check on every sentence.")
 
     @api.exception_handler(GraphMindError)
     async def known_error(_: Request, exc: GraphMindError):
-        status = _STATUS.get(exc.code, 503)
-        message = str(exc) if exc.code in _SAFE_MESSAGES else (
-            "The request was rejected" if status < 500 else "A required service is unavailable; retry")
+        status, message = problem(exc)
         return error(status, exc.code, message)
 
     @api.exception_handler(RequestValidationError)
@@ -287,33 +291,9 @@ def create_api(settings: Settings, application: Any, reader: ReaderService, auth
         principal = request.state.principal
         return principal, access_for(principal, metadata, write_scope=settings.identity_write_scope)
 
-    def job_view(job) -> Job:
-        return Job(job_id=job.job_id, document_id=job.document_id,
-                   operation="delete" if job.operation == "delete_document" else "import",
-                   status=job.status.value, progress=job.progress, error_code=job.error_code)
-
-    def document_view(document, job) -> Document:
-        ready = document.active_version_id is not None
-        failed = not ready and job is not None and job.status.value == "failed"
-        return Document(document_id=document.document_id, collection_id=document.collection_id,
-                        name=document.display_name, media_type=document.media_type,
-                        created_at=document.created_at, version_id=document.active_version_id,
-                        status="ready" if ready else "failed" if failed else "processing",
-                        error_code=job.error_code if failed else None)
-
-    def find_document(document_id: str, access: Access):
-        document = metadata.document(document_id)
-        if document is None or document.deleted_at is not None or not access.can_read(document.collection_id):
-            raise DocumentNotFoundError("Document is unavailable")
-        return document
-
     def upload_target(principal: IdentityPrincipal, access: Access, collection_id: str | None) -> str:
         if collection_id:
-            if not access.can_read(collection_id) or not metadata.collection_exists(collection_id):
-                raise CollectionNotFoundError("Collection is unavailable")
-            if not access.can_write(collection_id):
-                raise AuthorizationDeniedError("This account cannot add documents")
-            return collection_id
+            return library.check_target(collection_id, access)
         if principal.kind != "app" or settings.identity_write_scope not in principal.scopes:
             raise AuthorizationDeniedError("Name a collection this account can add documents to")
         return metadata.ensure_collection(principal.subject, DEFAULT_COLLECTION)
@@ -345,43 +325,27 @@ def create_api(settings: Settings, application: Any, reader: ReaderService, auth
         """PDF, Word, text, Markdown or CSV. Uploading a name that exists in the collection replaces it."""
         principal, access = caller(request)
         target = upload_target(principal, access, collection_id)
-        if not uploads.acquire(blocking=False):
-            raise QueryCapacityError("Another upload is being read")
-        try:
-            content = await file.read()
-            submission = await run(application.ingestion.prepare_upload, content, file.filename or "",
-                                   collection_id=target)
-        finally:
-            uploads.release()
-        document = metadata.document(submission.document.document_id) or submission.document
-        return Upload(document=document_view(document, submission.job), job=job_view(submission.job),
-                      warnings=list(submission.warnings))
+        with library.upload_slot():
+            return await run(library.add, await file.read(), file.filename or "", target)
 
     @api.get("/documents", response_model=Documents, summary="List documents")
     async def list_documents(request: Request, collection_id: str | None = None):
         _, access = caller(request)
         if collection_id is not None and not access.can_read(collection_id):
             raise CollectionNotFoundError("Collection is unavailable")
-        latest = metadata.latest_jobs()
-        return Documents(documents=[
-            document_view(item, latest.get(item.document_id)) for item in metadata.list_documents()
-            if item.deleted_at is None and access.can_read(item.collection_id)
-            and (collection_id is None or item.collection_id == collection_id)])
+        return {"documents": library.documents(access, collection_id)}
 
     @api.get("/documents/{document_id}", response_model=Document, summary="Get one document")
     async def get_document(request: Request, document_id: str):
         _, access = caller(request)
-        return document_view(find_document(document_id, access), metadata.latest_jobs(document_id).get(document_id))
+        return library.view(document_id, access)
 
     @api.delete("/documents/{document_id}", response_model=Job, status_code=202, summary="Delete a document")
     async def delete_document(request: Request, document_id: str):
         """Hides the document at once; its text and files are erased by the returned job."""
         _, access = caller(request)
-        document = find_document(document_id, access)
-        if not access.can_write(document.collection_id):
-            raise AuthorizationDeniedError("This account cannot delete documents")
-        submission = await run(application.ingestion.prepare_delete, document_id)
-        return job_view(submission.job)
+        library.check_removable(document_id, access)
+        return await run(library.remove, document_id)
 
     @api.get("/jobs/{job_id}", response_model=Job, summary="Check an upload or deletion")
     async def get_job(request: Request, job_id: str):

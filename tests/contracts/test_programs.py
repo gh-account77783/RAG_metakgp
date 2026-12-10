@@ -195,8 +195,11 @@ class RealmTests(unittest.TestCase):
         claims = {item["config"].get("claim.name") for item in scopes["graphmind:read"]["protocolMappers"]}
         self.assertTrue({"graphmind_status", "graphmind_role"} <= claims)
         self.assertNotIn("graphmind_kind", claims)  # Set on each program, never on a shared scope.
-        # No shipped client may write; only programs created by the administrator can.
+        # Of the shipped clients only the web sign-in may carry it, where it has an effect for
+        # administrators alone. An MCP sign-in never can, whoever signs in.
         self.assertIn("graphmind:write", scopes)
         for client in realm["clients"]:
-            self.assertNotIn("graphmind:write", client.get("defaultClientScopes", []))
-            self.assertNotIn("graphmind:write", client.get("optionalClientScopes", []))
+            with self.subTest(client=client["clientId"]):
+                self.assertEqual("graphmind:write" in client.get("defaultClientScopes", []),
+                                 client["clientId"] == "graphmind-web")
+                self.assertNotIn("graphmind:write", client.get("optionalClientScopes", []))

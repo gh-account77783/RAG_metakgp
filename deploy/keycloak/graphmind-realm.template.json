@@ -154,7 +154,7 @@
       "serviceAccountsEnabled": false,
       "redirectUris": ["${GRAPHMIND_PUBLIC_BASE_URL}/auth/callback"],
       "webOrigins": ["${GRAPHMIND_PUBLIC_BASE_URL}"],
-      "defaultClientScopes": ["profile", "email", "graphmind:read"],
+      "defaultClientScopes": ["profile", "email", "graphmind:read", "graphmind:write"],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "${GRAPHMIND_PUBLIC_BASE_URL}/*"
