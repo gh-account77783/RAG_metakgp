@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import tomllib
@@ -77,7 +78,7 @@ class DockerConfigurationTests(unittest.TestCase):
         self.assertFalse(settings.browser_cookie_secure)
         compose = (output / 'compose.env').read_text()
         self.assertIn('GRAPHMIND_BIND_IP="127.0.0.1"', compose)
-        self.assertIn('COMPOSE_PROFILES=""', compose)
+        self.assertIn('COMPOSE_PROFILES="redis"', compose)
         self.assertTrue((output / 'models').is_dir() and (output / 'imports').is_dir())
 
     def test_a_quick_setup_needs_one_choice_and_keeps_the_key_out_of_the_launcher(self):
@@ -136,7 +137,7 @@ class DockerConfigurationTests(unittest.TestCase):
             self.assertEqual((settings.answer_mode, settings.reranker_provider, settings.bedrock_api_key),
                              ('local', reranker, ''))
             compose = (output / 'compose.env').read_text()
-            self.assertIn('COMPOSE_PROFILES="ollama"', compose)
+            self.assertIn('COMPOSE_PROFILES="redis,ollama"', compose)
             self.assertIn(f'GRAPHMIND_REQUIREMENTS="{image}"', compose)
         with self.assertRaises(ValueError):
             prepare({**self.profile, 'local_reranker': True}, self.root / 'hosted-reranking')
@@ -212,8 +213,54 @@ class DockerConfigurationTests(unittest.TestCase):
         self.assertEqual(provider['config']['clientId'], 'test-client')
         self.assertNotIn(b'test-secret', files['reader.env'] + files['compose.env'])
 
+    def test_redis_is_private_to_the_installation_and_keeps_nothing_on_disk(self):
+        output = self.root / 'new-private'
+        prepare(self.profile, output)
+        settings = self.load(output)
+        conf = dict(line.split(' ', 1) for line in (output / 'redis.conf').read_text().splitlines())
+        self.assertEqual(conf['requirepass'], settings.redis_password)
+        self.assertGreaterEqual(len(settings.redis_password), 32)
+        self.assertEqual((conf['bind'], conf['save'], conf['appendonly']), ('127.0.0.1', '""', 'no'))
+        self.assertIn('maxmemory', conf)
+        self.assertIn('REDIS_PASSWORD', (output / 'host-admin.env').read_text())  # A host deletion clears it too.
+        for name in ('compose.env', 'reader.toml', 'gm', 'preparation.json'):
+            self.assertNotIn(settings.redis_password, (output / name).read_text())
+        service = yaml.safe_load((DEPLOY / 'compose.yaml').read_text())['services']['redis']
+        self.assertEqual((service['network_mode'], service['secrets']), ('service:gateway', ['redis_conf']))
+        self.assertNotIn('volumes', service)
+
+    def test_charts_are_optional_and_stay_on_this_computer(self):
+        def launcher(profile):
+            return render(profile, self.root / 'x')
+        self.assertNotIn(b'monitoring', launcher(self.profile)['gm'])
+        self.assertNotIn('grafana-password', launcher(self.profile))
+        files = launcher({**self.public, 'monitoring': True})
+        self.assertIn(b'compose.monitoring.yaml', files['gm'])
+        self.assertNotIn(files['grafana-password'], files['gm'] + files['compose.env'] + files['reader.toml'])
+        self.assertTrue(quick_profile('diagnostic', monitoring=True)['monitoring'])
+        with self.assertRaises(ValueError):
+            launcher({**self.profile, 'monitoring': 'yes'})
+        services = yaml.safe_load((DEPLOY / 'compose.monitoring.yaml').read_text())['services']
+        published = [port for service in services.values() for port in service.get('ports', [])]
+        self.assertEqual(published, ['127.0.0.1:${GRAPHMIND_GRAFANA_PORT:-3000}:3000'])
+        self.assertIn('--web.listen-address=127.0.0.1:9090', services['prometheus']['command'])
+        self.assertEqual(services['grafana']['environment']['GF_AUTH_ANONYMOUS_ENABLED'], 'false')
+        # Prometheus reads the port the reader really uses.
+        port = tomllib.loads(files['reader.toml'].decode())['graphmind']['metrics_port']
+        self.assertIn(f'127.0.0.1:{port}', (DEPLOY / 'monitoring/prometheus.yml').read_text())
+
 
 class DockerTopologyTests(unittest.TestCase):
+    def test_every_chart_shows_a_figure_that_exists(self):
+        from graphmind.metrics import Metrics
+        known = {family.name for family in Metrics().registry.collect()} | {'graphmind_documents'}
+        dashboard = json.loads((DEPLOY / 'monitoring/graphmind.json').read_text())
+        for panel in dashboard['panels']:
+            for target in panel['targets']:
+                for name in re.findall(r'graphmind_[a-z_]+', target['expr']):
+                    with self.subTest(panel=panel['title'], name=name):
+                        self.assertIn(re.sub(r'_(total|bucket)$', '', name), known)
+
     def test_loopback_boundary_persistence_and_secret_access_are_preserved(self):
         compose = yaml.safe_load((DEPLOY / 'compose.yaml').read_text())
         services = compose['services']

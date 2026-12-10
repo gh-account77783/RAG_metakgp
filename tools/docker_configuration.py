@@ -47,7 +47,7 @@ KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
 REQUIRED = {'schema_version', 'mode', 'models'}
 OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email', 'smtp_file',
             'google_file', 'models_dir', 'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
-            'reranker_model', 'local_reranker', 'signup'}
+            'reranker_model', 'local_reranker', 'signup', 'monitoring'}
 LOCAL_PORTS = (8000, 8001)
 # Saves typing the long Compose command, and keeps admin commands from restarting anything.
 LAUNCHER = """#!/bin/sh
@@ -57,7 +57,16 @@ if [ "$1" = admin ]; then
   set -- run --rm --no-deps admin "$@"
   if [ ! -t 0 ] || [ ! -t 1 ]; then shift; set -- run -T "$@"; fi
 fi
-exec docker compose --env-file {settings} -f {compose} "$@"
+exec docker compose --env-file {settings} {compose} "$@"
+"""
+# Kept in memory only, reachable by this installation's containers, never by the network.
+REDIS = """bind 127.0.0.1
+port 6379
+requirepass {password}
+maxmemory 64mb
+maxmemory-policy allkeys-lru
+save ""
+appendonly no
 """
 
 
@@ -174,6 +183,9 @@ def render(profile, output):
     signup = profile.get('signup', False)
     if type(signup) is not bool or (signup and not profile.get('smtp_file')):
         raise ValueError('signup must be true or false; public registration needs smtp_file')
+    monitoring = profile.get('monitoring', False)
+    if type(monitoring) is not bool:
+        raise ValueError('monitoring must be true or false')
     output = Path(output).resolve()
     if any(c in output.as_posix() for c in '\r\n\0$#\"\''):
         raise ValueError('Private output path cannot contain interpolation or controls')
@@ -197,6 +209,7 @@ def render(profile, output):
         'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET': secrets.token_urlsafe(36),
         'GRAPHMIND_IDENTITY_FLOW_SIGNING_KEY': secrets.token_urlsafe(48),
         'NEO4J_PASSWORD': secrets.token_urlsafe(36),
+        'GRAPHMIND_REDIS_PASSWORD': secrets.token_urlsafe(36),
     }
     values.update(model_secret)
     substitutions = {**values, 'GRAPHMIND_GOOGLE_CLIENT_ID': '', 'GRAPHMIND_GOOGLE_CLIENT_SECRET': ''}
@@ -219,6 +232,7 @@ def render(profile, output):
         chroma_mode='http', chroma_host='127.0.0.1', chroma_port=18001,
         ollama_base_url='http://127.0.0.1:11434', embedding_base_url='http://127.0.0.1:11434',
         answer_max_retries=0, max_concurrent_queries=1,
+        redis_url='redis://127.0.0.1:6379/0', metrics_port=18002,
         neo4j_uri='bolt://127.0.0.1:7687', public_base_url=values['GRAPHMIND_PUBLIC_BASE_URL'],
         identity_issuer_url=values['GRAPHMIND_IDENTITY_ISSUER_URL'],
         identity_mcp_audience=values['GRAPHMIND_IDENTITY_MCP_AUDIENCE'],
@@ -227,11 +241,11 @@ def render(profile, output):
     toml = '[graphmind]\n' + ''.join(key + ' = ' + json.dumps(value) + '\n' for key, value in settings.items())
     reader_env = {key: value for key, value in values.items() if key != 'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'}
     admin_env = {key: values[key] for key in ('GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET', 'NEO4J_PASSWORD',
-                                              *model_secret)}
+                                              'GRAPHMIND_REDIS_PASSWORD', *model_secret)}
     private_models, reranking = profile['models'] == 'ollama', bool(profile.get('local_reranker'))
     compose = {
         'COMPOSE_PROJECT_NAME': project, 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
-        'COMPOSE_PROFILES': 'ollama' if private_models else '',
+        'COMPOSE_PROFILES': 'redis,ollama' if private_models else 'redis',
         'GRAPHMIND_REQUIREMENTS': 'local' if reranking else 'hosted',
         'GRAPHMIND_APP_MEMORY': '6g' if reranking else '2g',
         'GRAPHMIND_MODELS_DIR': folders['models'].as_posix(), 'GRAPHMIND_IMPORTS_DIR': folders['imports'].as_posix(),
@@ -241,19 +255,23 @@ def render(profile, output):
         'GRAPHMIND_PORT_B': place['ports'][1],
         'GRAPHMIND_ACME_EMAIL': place['email'], 'GRAPHMIND_SECRET_GID': str(gid),
     }
+    compose_files = ['compose.yaml', *(['compose.monitoring.yaml'] if monitoring else [])]
     return {
         'reader.toml': toml.encode(), 'reader.env': dotenv(reader_env),
         'host-admin.env': dotenv(admin_env), 'neo4j.env': dotenv({'NEO4J_AUTH': 'neo4j/' + values['NEO4J_PASSWORD']}),
         'postgres-password': secrets.token_urlsafe(36).encode(),
         'keycloak-bootstrap-password': secrets.token_urlsafe(36).encode(),
+        'redis.conf': REDIS.format(password=values['GRAPHMIND_REDIS_PASSWORD']).encode(),
+        **({'grafana-password': secrets.token_urlsafe(18).encode()} if monitoring else {}),
         'realm-import.json': (json.dumps(realm, indent=2) + '\n').encode(),
         'compose.env': dotenv(compose),
         'gm': LAUNCHER.format(settings=shlex.quote((output / 'compose.env').as_posix()),
-                              compose=shlex.quote((ROOT / 'deploy/docker/compose.yaml').as_posix())).encode(),
+                              compose=' '.join('-f ' + shlex.quote((ROOT / 'deploy/docker' / name).as_posix())
+                                               for name in compose_files)).encode(),
     }
 
 
-def quick_profile(models, key_file=None, models_dir=None):
+def quick_profile(models, key_file=None, models_dir=None, monitoring=False):
     """The smallest profile: this computer only, with one choice of models."""
     profile = {'schema_version': 2, 'mode': 'local', 'models': models}
     if key_file:
@@ -262,6 +280,8 @@ def quick_profile(models, key_file=None, models_dir=None):
         profile[KEYS[models][0]] = key_file
     if models_dir:
         profile['models_dir'] = models_dir
+    if monitoring:
+        profile['monitoring'] = True
     return profile
 
 
@@ -299,14 +319,15 @@ def main():
     choice.add_argument('--profile', type=Path, help='JSON file for anything else; see profile.example.json')
     parser.add_argument('--key-file', help='file holding only the API key, for bedrock or nvidia')
     parser.add_argument('--models-dir', help='retained models, for ollama')
+    parser.add_argument('--monitoring', action='store_true', help='add Grafana charts on http://localhost:3000')
     args = parser.parse_args()
-    if args.profile and (args.key_file or args.models_dir):
-        parser.error('Name key files and folders inside the profile')
+    if args.profile and (args.key_file or args.models_dir or args.monitoring):
+        parser.error('Name key files, folders and monitoring inside the profile')
     if sys.platform != 'linux':
         parser.error('Prepare real secrets on the Linux Docker host so directory modes/group ownership are enforced')
     try:
         profile = (json.loads(args.profile.read_text(encoding='utf-8-sig')) if args.profile
-                   else quick_profile(args.models, args.key_file, args.models_dir))
+                   else quick_profile(args.models, args.key_file, args.models_dir, args.monitoring))
         result = prepare(profile, args.output)
     except FileExistsError:
         parser.exit(2, f'{args.output} already exists and was left alone; choose a new folder.\n')

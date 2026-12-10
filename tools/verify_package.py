@@ -50,14 +50,15 @@ BUILD_FILES += (
     "deploy/docker/runtime.py", "deploy/docker/bootstrap_identity.py", "deploy/docker/healthcheck.py",
     "deploy/docker/keycloak-start.sh", "deploy/docker/profile.example.json", "deploy/docker/smtp.example.json",
     "deploy/docker/README.md", "deploy/docker/Dockerfile.dockerignore", "deploy/docker/requirements-hosted.txt", "deploy/docker/requirements-local.txt", "deploy/docker/.gitignore", "deploy/docker/.gitattributes",
+    "deploy/docker/compose.monitoring.yaml", "deploy/docker/monitoring/prometheus.yml", "deploy/docker/monitoring/datasource.yml", "deploy/docker/monitoring/dashboards.yml", "deploy/docker/monitoring/graphmind.json",
 )
 OPERATOR_FILES = BUILD_FILES[3:]
 BUILD_FILES += (
     "tools/build_assets.py", "assets/web/graphmind.css", "assets/web/graphmind.js",
     "tools/frontend_assets.py", "assets/web/THIRD_PARTY_NOTICES.txt", "assets/web/graphmind.frontend.json",
     "frontend/package.json", "frontend/package-lock.json", "frontend/tsconfig.json", "frontend/vite.config.mjs",
-    "frontend/src/api.ts", "frontend/src/components.tsx", "frontend/src/main.tsx", "frontend/src/types.ts",
-    "frontend/src/style.css", "frontend/src/assets.d.ts", "frontend/tests/api.test.mjs",
+    "frontend/src/answer.ts", "frontend/src/api.ts", "frontend/src/components.tsx", "frontend/src/documents.tsx", "frontend/src/main.tsx", "frontend/src/types.ts",
+    "frontend/src/style.css", "frontend/src/assets.d.ts", "frontend/tests/api.test.mjs", "frontend/tests/answer.test.mjs",
     "frontend/README.md", "frontend/.gitignore",
 )
 

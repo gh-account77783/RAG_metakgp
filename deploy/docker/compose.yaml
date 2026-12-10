@@ -188,6 +188,24 @@ services:
     mem_limit: "${GRAPHMIND_OLLAMA_MEMORY:-14g}"
     stop_grace_period: 1m
 
+  redis:
+    <<: *private
+    profiles: [redis]  # Installations set up before Redis was added run without it.
+    image: "${GRAPHMIND_REDIS_IMAGE:-redis:8.8.6-alpine}"
+    user: "999:1000"
+    command: [redis-server, /run/secrets/redis_conf]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    secrets: [redis_conf]
+    tmpfs: ["/data:mode=1777,size=1m"]
+    healthcheck:
+      test: [CMD, redis-cli, -h, 127.0.0.1, ping]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+
   chroma:
     <<: *app
     command: [chroma]
@@ -234,6 +252,7 @@ services:
       identity-setup: {condition: service_completed_successfully}
       neo4j: {condition: service_healthy}
       ollama: {condition: service_healthy, required: false}
+      redis: {condition: service_started, required: false}
       chroma: {condition: service_healthy}
     healthcheck:
       test: [CMD, /opt/graphmind/bin/python, -I, -B, /opt/graphmind-container/healthcheck.py, reader]
@@ -284,6 +303,7 @@ secrets:
   host_admin_env: {file: "${GRAPHMIND_CONFIG_DIR:?}/host-admin.env"}
   postgres_password: {file: "${GRAPHMIND_CONFIG_DIR:?}/postgres-password"}
   keycloak_bootstrap_password: {file: "${GRAPHMIND_CONFIG_DIR:?}/keycloak-bootstrap-password"}
+  redis_conf: {file: "${GRAPHMIND_CONFIG_DIR:?}/redis.conf"}
   realm_import: {file: "${GRAPHMIND_CONFIG_DIR:?}/realm-import.json"}
 
 volumes:

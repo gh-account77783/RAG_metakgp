@@ -1,0 +1,58 @@
+# Optional charts. Added by the gm launcher when the installation was set up with --monitoring.
+# Grafana answers on this computer only, also in public mode; reach a server's through an SSH tunnel.
+x-private: &private
+  network_mode: service:gateway
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:mode=1777,size=64m"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  gateway:
+    ports: ["127.0.0.1:${GRAPHMIND_GRAFANA_PORT:-3000}:3000"]
+
+  prometheus:
+    <<: *private
+    image: "${GRAPHMIND_PROMETHEUS_IMAGE:-prom/prometheus:v3.16.0}"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:9090
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    mem_limit: 256m
+
+  grafana:
+    <<: *private
+    image: "${GRAPHMIND_GRAFANA_IMAGE:-grafana/grafana:13.4.0}"
+    group_add: ["${GRAPHMIND_SECRET_GID:?}"]
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/graphmind-dashboards/graphmind.json
+    secrets: [grafana_password]
+    volumes:
+      - ./monitoring/datasource.yml:/etc/grafana/provisioning/datasources/graphmind.yml:ro
+      - ./monitoring/dashboards.yml:/etc/grafana/provisioning/dashboards/graphmind.yml:ro
+      - ./monitoring/graphmind.json:/etc/graphmind-dashboards/graphmind.json:ro
+      - grafana_data:/var/lib/grafana
+    mem_limit: 512m
+
+secrets:
+  grafana_password: {file: "${GRAPHMIND_CONFIG_DIR:?}/grafana-password"}
+
+volumes:
+  prometheus_data: {}
+  grafana_data: {}
