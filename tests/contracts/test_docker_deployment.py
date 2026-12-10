@@ -7,12 +7,13 @@ from pathlib import Path
 import tempfile
 import tomllib
 import unittest
+from unittest.mock import patch
 
 import yaml
 
 from graphmind.config import Settings
 from tests.support.paths import REPOSITORY
-from tools.docker_configuration import prepare, render
+from tools.docker_configuration import prepare, quick_profile, render
 from tools.identity_configuration import render_realm
 
 DEPLOY = REPOSITORY / 'deploy/docker'
@@ -78,6 +79,22 @@ class DockerConfigurationTests(unittest.TestCase):
         self.assertIn('GRAPHMIND_BIND_IP="127.0.0.1"', compose)
         self.assertIn('COMPOSE_PROFILES=""', compose)
         self.assertTrue((output / 'models').is_dir() and (output / 'imports').is_dir())
+
+    def test_a_quick_setup_needs_one_choice_and_keeps_the_key_out_of_the_launcher(self):
+        output = self.root / 'quick'
+        with patch('tools.docker_configuration.os.getgid', create=True,
+                   return_value=self.profile['secret_gid']):
+            prepare(quick_profile('bedrock', str(self.root / 'bedrock-key')), output)
+            with self.assertRaises(ValueError):
+                prepare(quick_profile('nvidia'), self.root / 'missing-key')
+        settings = self.load(output)
+        self.assertEqual((settings.public_base_url, settings.answer_provider), ('http://localhost:8000', 'bedrock'))
+        launcher = (output / 'gm').read_bytes()
+        self.assertTrue(launcher.startswith(b'#!/bin/sh\n'))
+        self.assertIn(b'run --rm --no-deps admin', launcher)
+        self.assertNotIn(b'fixture-bedrock-key-value', launcher)
+        with self.assertRaises(ValueError):
+            quick_profile('ollama', key_file='a-key')
 
     def test_public_mode_uses_https_secure_cookies_and_the_given_names(self):
         output = self.root / 'public'
@@ -165,7 +182,7 @@ class DockerConfigurationTests(unittest.TestCase):
         (self.root / 'bad-key').write_text('key with spaces\nand lines')
         (self.root / 'empty').mkdir()
         for key, value in (('reader_host', 'rag.example.com/path'), ('identity_host', 'rag.example.com'),
-                           ('acme_email', ''), ('secret_gid', 0), ('answer_model', 'name\nmalformed'),
+                           ('acme_email', ''), ('secret_gid', 0), ('project_name', 'other'), ('answer_model', 'name\nmalformed'),
                            ('mode', 'other'), ('models', 'other'), ('schema_version', 1), ('signup', 'yes'),
                            ('bedrock_key_file', None), ('bedrock_key_file', str(self.root / 'bad-key')),
                            ('imports_dir', str(self.root)), ('unknown', 1)):

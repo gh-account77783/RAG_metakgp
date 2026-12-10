@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import sys
 import tomllib
 
@@ -43,11 +44,21 @@ MODELS = {
 # Choices that need an API key: the profile field naming its file, and the setting it fills.
 KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
         'nvidia': ('nvidia_key_file', 'GRAPHMIND_OPENAI_API_KEY')}
-REQUIRED = {'schema_version', 'mode', 'models', 'project_name', 'secret_gid'}
-OPTIONAL = {'reader_host', 'identity_host', 'acme_email', 'smtp_file', 'google_file', 'models_dir',
-            'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
+REQUIRED = {'schema_version', 'mode', 'models'}
+OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email', 'smtp_file',
+            'google_file', 'models_dir', 'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
             'reranker_model', 'local_reranker', 'signup'}
 LOCAL_PORTS = (8000, 8001)
+# Saves typing the long Compose command, and keeps admin commands from restarting anything.
+LAUNCHER = """#!/bin/sh
+# Docker Compose for this GraphMind installation. "gm admin ..." runs host commands.
+if [ "$1" = admin ]; then
+  shift
+  set -- run --rm --no-deps admin "$@"
+  if [ ! -t 0 ] || [ ! -t 1 ]; then shift; set -- run -T "$@"; fi
+fi
+exec docker compose --env-file {settings} -f {compose} "$@"
+"""
 
 
 def directory(value):
@@ -119,6 +130,11 @@ def endpoints(profile):
             'email': profile['acme_email']}
 
 
+def secret_group(profile):
+    """The group whose containers may read the private files: yours, unless you are root."""
+    return profile['secret_gid'] if 'secret_gid' in profile else os.getgid() or 1000
+
+
 def dotenv(values):
     return ''.join(key + '=' + json.dumps(str(value), ensure_ascii=True) + '\n'
                    for key, value in values.items()).encode()
@@ -147,11 +163,12 @@ def smtp_settings(path):
 def render(profile, output):
     if not REQUIRED <= set(profile) <= REQUIRED | OPTIONAL or profile['schema_version'] != 2:
         raise ValueError('Expected a schema_version 2 Docker profile')
-    if not re.fullmatch(r'graphmind(?:-[a-z0-9][a-z0-9-]{0,39})?', profile['project_name']):
+    project = profile.get('project_name', 'graphmind')
+    if not isinstance(project, str) or not re.fullmatch(r'graphmind(?:-[a-z0-9][a-z0-9-]{0,39})?', project):
         raise ValueError('Use a new graphmind or graphmind-... Compose project')
     place = endpoints(profile)
     models, model_secret = model_settings(profile)
-    gid = profile['secret_gid']
+    gid = secret_group(profile)
     if type(gid) is not int or not 1 <= gid < 2**31:
         raise ValueError('secret_gid must be a non-root supplementary group ID')
     signup = profile.get('signup', False)
@@ -213,7 +230,7 @@ def render(profile, output):
                                               *model_secret)}
     private_models, reranking = profile['models'] == 'ollama', bool(profile.get('local_reranker'))
     compose = {
-        'COMPOSE_PROJECT_NAME': profile['project_name'], 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
+        'COMPOSE_PROJECT_NAME': project, 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
         'COMPOSE_PROFILES': 'ollama' if private_models else '',
         'GRAPHMIND_REQUIREMENTS': 'local' if reranking else 'hosted',
         'GRAPHMIND_APP_MEMORY': '6g' if reranking else '2g',
@@ -231,7 +248,21 @@ def render(profile, output):
         'keycloak-bootstrap-password': secrets.token_urlsafe(36).encode(),
         'realm-import.json': (json.dumps(realm, indent=2) + '\n').encode(),
         'compose.env': dotenv(compose),
+        'gm': LAUNCHER.format(settings=shlex.quote((output / 'compose.env').as_posix()),
+                              compose=shlex.quote((ROOT / 'deploy/docker/compose.yaml').as_posix())).encode(),
     }
+
+
+def quick_profile(models, key_file=None, models_dir=None):
+    """The smallest profile: this computer only, with one choice of models."""
+    profile = {'schema_version': 2, 'mode': 'local', 'models': models}
+    if key_file:
+        if models not in KEYS:
+            raise ValueError(f'{models} models need no key file')
+        profile[KEYS[models][0]] = key_file
+    if models_dir:
+        profile['models_dir'] = models_dir
+    return profile
 
 
 def prepare(profile, output):
@@ -247,13 +278,13 @@ def prepare(profile, output):
         with os.fdopen(fd, 'wb') as stream:
             stream.write(content)
         if hasattr(os, 'chown'):
-            os.chown(target, -1, profile['secret_gid'])
-        os.chmod(target, 0o640)
+            os.chown(target, -1, secret_group(profile))
+        os.chmod(target, 0o750 if name == 'gm' else 0o640)
     for key in ('models', 'imports'):
         if not profile.get(key + '_dir'):
             (output / key).mkdir()
     place = endpoints(profile)
-    report = {'schema_version': 2, 'project_name': profile['project_name'], 'mode': profile['mode'],
+    report = {'schema_version': 2, 'project_name': profile.get('project_name', 'graphmind'), 'mode': profile['mode'],
               'models': profile['models'], 'configuration_directory': str(output),
               'app': place['reader_url'], 'sign_in': place['identity_url'], 'files_written': sorted(files)}
     (output / 'preparation.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -262,15 +293,27 @@ def prepare(profile, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('profile', type=Path)
     parser.add_argument('output', type=Path, help='NEW private directory; never overwrite an existing deployment')
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument('--models', choices=sorted(MODELS), help='quick setup on this computer')
+    choice.add_argument('--profile', type=Path, help='JSON file for anything else; see profile.example.json')
+    parser.add_argument('--key-file', help='file holding only the API key, for bedrock or nvidia')
+    parser.add_argument('--models-dir', help='retained models, for ollama')
     args = parser.parse_args()
+    if args.profile and (args.key_file or args.models_dir):
+        parser.error('Name key files and folders inside the profile')
     if sys.platform != 'linux':
         parser.error('Prepare real secrets on the Linux Docker host so directory modes/group ownership are enforced')
     try:
-        profile = json.loads(args.profile.read_text(encoding='utf-8-sig'))
+        profile = (json.loads(args.profile.read_text(encoding='utf-8-sig')) if args.profile
+                   else quick_profile(args.models, args.key_file, args.models_dir))
         result = prepare(profile, args.output)
-    except (OSError, ValueError, KeyError, TypeError):
+    except FileExistsError:
+        parser.exit(2, f'{args.output} already exists and was left alone; choose a new folder.\n')
+    except ValueError as exc:  # These messages are written here and never hold a credential.
+        reason = 'the profile is not valid JSON' if isinstance(exc, (json.JSONDecodeError, UnicodeError)) else exc
+        parser.exit(2, f'Nothing was set up: {reason}.\n')
+    except (OSError, KeyError, TypeError):
         parser.exit(2, 'Docker configuration failed; check the profile and its paths. Partial output is preserved.\n')
     print(json.dumps(result, indent=2))  # Paths and addresses only; never credentials.
 
