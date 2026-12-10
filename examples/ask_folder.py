@@ -52,3 +52,5 @@ if __name__ == "__main__":
         main()
     except (KeyboardInterrupt, EOFError):
         print()
+    except GraphMindError as exc:
+        sys.exit(f"{exc}. Is the server running?" if not exc.status else str(exc))

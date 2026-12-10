@@ -6,8 +6,8 @@ GraphMind is a self-hosted document RAG service backed by Chroma and a Neo4j doc
 
 Ask questions about your own documents from Python, with every sentence checked
 against its source. You need Linux, or Windows 11 with Ubuntu in WSL; Docker with
-Compose 2.24 or newer; Python 3.10 or newer with `venv`; and about 8 GB of free
-memory. You also need a key for hosted models: a trial key from
+Compose 2.24 or newer; Python 3.10 or newer with `venv` (on Ubuntu,
+`sudo apt install python3-venv`); and about 8 GB of free memory. You also need a key for hosted models: a trial key from
 [build.nvidia.com](https://build.nvidia.com), or an Amazon Bedrock key (then
 write `bedrock` for `nvidia` below). Passages from your documents are sent to
 that service, so start with something that is not private.
@@ -32,7 +32,9 @@ python3 -m venv ~/graphmind-client
 ~/graphmind-client/bin/python examples/ask_folder.py ~/demo-app.json ~/my-documents
 ```
 
-Stop it with `~/graphmind/gm down`; your documents stay. To build your own app,
+Under WSL, keep an Ubuntu window open: Windows stops Ubuntu, and the server in
+it, when no window is open. Stop the server yourself with `~/graphmind/gm down`;
+your documents stay. To build your own app,
 see the [Python client](clients/python/README.md) and the
 [API guide](documentation/API.md). For a server, see the
 [Docker guide](deploy/docker/README.md).
