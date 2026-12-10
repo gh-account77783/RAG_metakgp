@@ -198,6 +198,13 @@ class DockerTopologyTests(unittest.TestCase):
         self.assertEqual(services['admin']['profiles'], ['tools'])
         self.assertEqual(len(services['gateway']['extra_hosts']), 2)
 
+    def test_each_image_is_built_by_one_service_only(self):
+        # Two builds of one image can differ, and an admin command would then
+        # recreate part of a running installation.
+        services = yaml.safe_load((DEPLOY / 'compose.yaml').read_text())['services']
+        built = [service['image'] for service in services.values() if 'build' in service]
+        self.assertEqual(len(built), len(set(built)))
+
     def test_startup_graph_has_no_cycle_and_no_backend_port_is_published(self):
         services = yaml.safe_load((DEPLOY / 'compose.yaml').read_text())['services']
         def visit(name, stack):

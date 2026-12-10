@@ -19,8 +19,10 @@ x-build: &app-build
 
 x-app: &app
   <<: *private
+  # Built once, by the gateway. Separate builds of one image can differ, and Compose
+  # would then recreate part of a running installation.
   image: "${COMPOSE_PROJECT_NAME:?Project name required}-app:${GRAPHMIND_IMAGE_TAG:-local}"
-  build: *app-build
+  pull_policy: never
   init: true
   read_only: true
   cap_drop: [ALL]
