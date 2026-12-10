@@ -5,8 +5,7 @@ GraphMind is a self-hosted document RAG service backed by Chroma and a Neo4j doc
 ## Deployment
 
 The default deployment route is [Linux Docker Compose](deploy/docker/README.md),
-using an approved offline Python bundle, retained local models and persistent
-volumes. A bounded runtime smoke on one Ubuntu host passed image build, startup,
+with Amazon Bedrock or local models and persistent volumes. An earlier bounded runtime smoke on one Ubuntu host passed image build, startup,
 authentication, MCP reads, one answer per engine and container restart; see the
 Docker guide for its exact scope and measured latency. It is not production or
 release qualification. The existing [native Windows Server](tools/WINDOWS_INSTALLATION.md) and

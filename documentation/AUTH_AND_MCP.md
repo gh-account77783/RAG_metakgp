@@ -22,6 +22,14 @@ must be active, email-verified, scoped with `graphmind:read`, and have the exact
 configured MCP resource audience. Eligibility is checked again after a long
 retrieval or model call before its result is returned.
 
+Programs sign in with the OAuth client-credentials grant, using an id and secret
+the operator creates with `graphmind apps create`. Only such a client carries the
+`graphmind_kind=app` claim, and it needs an explicitly active status and its own
+service account; a person's checks are unchanged. Each app owns its collections
+and sees nothing else. A person sees only the shared collection, an administrator
+sees everything, and a document outside someone's reach looks like a missing one.
+Public registration is off by default.
+
 The browser authorization-code flow uses PKCE, state, and nonce. Its short-lived
 flow state is HMAC-signed in an HttpOnly cookie. Access and refresh credentials
 use Secure, HttpOnly cookies and never appear in URLs, browser storage, response
@@ -44,15 +52,16 @@ waiting state and service errors are never labelled successful abstention.
 | `GET /auth/callback` | GraphMind | Checks signed state and ID-token nonce, exchanges the code, and sets cookies. |
 | `POST /auth/refresh`, `POST /logout` | GraphMind → Keycloak | Requires Origin+CSRF; rotates or revokes credentials. |
 | `POST /api/search`, `POST /api/ask` | GraphMind | Requires a current verified active account. |
+| `/v1/*` | GraphMind | App API: needs a bearer token, checked before the body is read and again before the response. Uploading and deleting need `graphmind:write`, which only apps hold. |
 | `GET /documents/{opaque-id}` | GraphMind | Returns active-version plain text, or renewal UI before any content when access expired. |
 | `GET /health/live`, `GET /health/ready` | GraphMind | Returns coarse status without secrets or document details. |
 | `POST/GET/DELETE /mcp` | MCP SDK | OAuth-protected Streamable HTTP; request bodies are bounded. |
 | `GET /.well-known/oauth-protected-resource/mcp` | MCP SDK | RFC 9728 resource metadata for OAuth discovery. |
 | Keycloak realm OIDC endpoints | Keycloak | Login, registration, verification, Google broker, tokens, and revocation. |
 
-Reader routes cannot import documents, change configuration, manage accounts, or
-address a filesystem path or arbitrary URL. Document ingestion/configuration
-remain host-local CLI operations.
+Browser and MCP routes cannot import documents. No route can change configuration,
+manage accounts, or address a filesystem path or arbitrary URL; those remain
+host-local CLI operations.
 
 ## MCP contracts
 

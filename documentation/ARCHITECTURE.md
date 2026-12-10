@@ -117,7 +117,8 @@ selects relevant passages inside at most the configured number of target documen
 Evidence retains its original passage and locator instead of an 800-character
 prefix. Exact repeated passages are collapsed and evidence is bounded per source.
 
-Hybrid mode requires an explicitly retained, verified
+`reranker_provider` selects Amazon Bedrock, a local model or `none`, which keeps the
+fused order. The local choice requires an explicitly retained, verified
 `BAAI/bge-reranker-v2-m3` directory in `reranker_dir`. It performs no automatic model
 download or hosted fallback. The worker loads safetensors locally, verifies the
 retained inventory, uses CPU inference and exits after each call to release weights.
@@ -191,11 +192,11 @@ render bounded PNGs rather than executing document content.
 ## Assets and builds
 
 The default Linux Docker Compose deployment packages the same application from
-an approved offline bundle; its launcher delegates to the existing CLI. Native
+hash-pinned packages; its launcher delegates to the existing CLI. Native
 installation tooling remains available. Container backends/applications share
 one private network namespace and retain loopback listeners, preserving the
 existing local-inference, Chroma and proxy trust checks. Only the namespace's
-80/443 mappings are published, with Caddy gated on canonical identity-policy
+two mappings are published, with Caddy gated on canonical identity-policy
 setup. App data and the inference lock are shared by reader/worker/host CLI;
 Chroma owns a separate persistence volume. Models/imports are read-only mounts.
 See [Docker deployment](../deploy/docker/README.md) for secret boundaries and
