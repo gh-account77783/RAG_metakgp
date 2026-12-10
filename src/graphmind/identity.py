@@ -728,7 +728,8 @@ class KeycloakAdminClient:
             if client is None:
                 raise AccountStateError("Identity service did not persist the new app")
             await self._set_app_status(client, "active")
-        return {"client_id": client_id, "client_secret": secret, "token_url": self.token_url}
+        return {"api_url": self.settings.public_base_url.rstrip("/"), "client_id": client_id,
+                "client_secret": secret, "token_url": self.token_url}
 
     async def set_app_state(self, name: str, action: str) -> dict[str, Any]:
         if action not in {"disable", "enable"}:

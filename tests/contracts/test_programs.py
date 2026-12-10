@@ -134,6 +134,8 @@ class ProgramAdministrationTests(unittest.IsolatedAsyncioTestCase):
         created = await self.admin.create_app("invoices")
         self.assertEqual(created["client_id"], "app-invoices")
         self.assertGreaterEqual(len(created["client_secret"]), 32)
+        # Everything the Python client needs to connect.
+        self.assertEqual(set(created), {"api_url", "client_id", "client_secret", "token_url"})
         client = next(iter(self.keycloak.clients.values()))
         for flow in ("standardFlowEnabled", "implicitFlowEnabled", "directAccessGrantsEnabled",
                      "publicClient", "fullScopeAllowed"):

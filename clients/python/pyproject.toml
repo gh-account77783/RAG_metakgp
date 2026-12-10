@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=80"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "graphmind-client"
+version = "0.1.0"
+description = "Upload documents to a GraphMind server and get answers with checked sources"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["httpx>=0.27,<1"]
+
+[tool.setuptools]
+py-modules = ["graphmind_client"]
