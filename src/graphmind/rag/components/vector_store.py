@@ -145,17 +145,16 @@ class ChromaVectorStore:
         if not chunks:
             return
         try:
+            # No document text: Chroma's write log would keep it after a deletion.
             self._get_collection().upsert(
                 ids=[chunk.chunk_id for chunk in chunks],
                 embeddings=self.embedding.embed_many([chunk.text for chunk in chunks]),
-                documents=[chunk.text for chunk in chunks],
                 metadatas=[
                     {
                         "installation_id": installation_id,
                         "version_id": chunk.version_id,
                         "document_id": chunk.document_id,
                         "ordinal": chunk.ordinal,
-                        "locator": chunk.locator,
                     }
                     for chunk in chunks
                 ],

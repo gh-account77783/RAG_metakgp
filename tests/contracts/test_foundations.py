@@ -530,6 +530,25 @@ store.close()
                                     capture_output=True, text=True, timeout=30, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_document_text_never_reaches_chroma(self):
+        # Chroma's write log outlives a deletion, so text given to it would too.
+        code = """
+import sys
+from pathlib import Path
+from graphmind.domain import Chunk
+from graphmind.embeddings import HashEmbedding
+from graphmind.storage import ChromaVectorStore
+store = ChromaVectorStore(sys.argv[1], 'gm_no_text', HashEmbedding(64))
+store.upsert_version('installation', [Chunk('one', 'v', 'doc', 0, 'ERASEME phrase', 'ERASEME heading', 0, 14)])
+store.delete_document('installation', 'doc')
+store.close()
+assert not any(b'ERASEME' in path.read_bytes() for path in Path(sys.argv[1]).rglob('*') if path.is_file())
+"""
+        with tempfile.TemporaryDirectory() as temporary:
+            result = subprocess.run([sys.executable, "-B", "-c", code, temporary],
+                                    capture_output=True, text=True, timeout=30, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_chroma_short_result_fallback_is_paged_and_uses_cosine_scores(self):
         embedding = HashEmbedding(64)
         query = embedding.embed("cerulean")
