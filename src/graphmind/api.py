@@ -6,9 +6,10 @@ import threading
 import uuid
 from typing import Any, Literal
 
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
@@ -59,6 +60,28 @@ def error(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
 
 class Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class Problem(BaseModel):
+    code: str = Field(description="Stable name for the problem, safe to test for.")
+    message: str
+    fields: list[str] = Field([], description="Which inputs were wrong, for invalid_request.")
+
+
+class ErrorReply(BaseModel):
+    error: Problem
+
+
+# Documented for every call. The boundary below is what enforces sign-in.
+_ERRORS: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorReply, "description": "No valid access token"},
+    403: {"model": ErrorReply, "description": "Not allowed"},
+    404: {"model": ErrorReply, "description": "Missing, or not yours"},
+    409: {"model": ErrorReply, "description": "Busy or changed; try again"},
+    413: {"model": ErrorReply, "description": "Too large"},
+    422: {"model": ErrorReply, "description": "Not valid"},
+    503: {"model": ErrorReply, "description": "A service behind the API is unavailable; try again"},
+}
 
 
 class NewCollection(Model):
@@ -228,7 +251,8 @@ def create_api(settings: Settings, application: Any, reader: ReaderService, auth
     """Build the API. ``run`` executes blocking work within the server's capacity."""
     metadata = application.metadata
     uploads = threading.BoundedSemaphore(1)  # Parsing is memory-hungry; one file at a time.
-    api = FastAPI(title="GraphMind", version="1", docs_url=None, redoc_url=None,
+    api = FastAPI(title="GraphMind", version="1", docs_url=None, redoc_url=None, responses=_ERRORS,
+                  dependencies=[Depends(HTTPBearer(auto_error=False, description="An app's access token"))],
                   description="Upload documents and get answers with exact sources and a check on every sentence.")
 
     @api.exception_handler(GraphMindError)

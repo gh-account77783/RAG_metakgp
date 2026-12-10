@@ -84,6 +84,17 @@ class SignInTests(ApiCase):
                 self.assert_error(self.call("POST", "/answer", json={"question": QUESTION}), 401,
                                   "authorization_revoked")
 
+    def test_the_published_description_matches_how_calls_really_behave(self):
+        schema = json.loads(self.client.get("/v1/openapi.json").text)
+        self.assertEqual(schema["servers"], [{"url": "/v1"}])
+        self.assertIn("HTTPBearer", schema["components"]["securitySchemes"])
+        self.assertNotIn("HTTPValidationError", json.dumps(schema))
+        for path, methods in schema["paths"].items():
+            for method, call in methods.items():
+                with self.subTest(method=method, path=path):
+                    self.assertEqual(call["security"], [{"HTTPBearer": []}])
+                    self.assertIn("ErrorReply", json.dumps(call["responses"]["401"]))
+
     def test_me_describes_the_caller(self):
         self.assertEqual(self.call("GET", "/me").json(),
                          {"kind": "app", "client_id": "app-red", "can_upload": True})
