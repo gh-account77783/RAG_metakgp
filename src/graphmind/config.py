@@ -194,7 +194,7 @@ class Settings:
     answer_max_output_tokens: int = 1500
     answer_check: bool = True  # Judge every sentence against the passages it cites.
     answer_local_context_tokens: int = 16_384
-    retrieval_seed_limit: int = 4
+    retrieval_seed_limit: int = 8
     retrieval_profile: str = "legacy"
     enabled_engines: tuple[str, ...] = ("graphmind",)
     reranker_dir: str = ""

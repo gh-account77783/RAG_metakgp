@@ -31,6 +31,8 @@ class HybridGraphMind:
         self.indexes, self.sources, self.artifacts = indexes, sources, artifacts
         self.vector, self.graph, self.installation_id = vector, graph, installation_id
         self.reranker = reranker
+        # Each reranker scores on its own scale, so it may set its own cut-off.
+        min_relevance = getattr(reranker, "min_relevance", min_relevance)
         self.lexical = LexicalIndex(indexes)
         self.max_evidence, self.max_question_chars = max_evidence, max_question_chars
         self.min_relevance = min_relevance
@@ -42,39 +44,30 @@ class HybridGraphMind:
                 "reranker": (self.reranker.identity() if hasattr(self.reranker, "identity")
                              else {"implementation": type(self.reranker).__name__}),
                 "candidate_limit": 50, "rrf_k": 60, "min_relevance": self.min_relevance,
-                "reference_hops": 1, "per_source_evidence_limit": 3,
-                "query_recipe": "source-title-reference-binding-v5"}
+                "reference_hops": 1, "per_source_evidence_preference": 3,
+                "query_recipe": "plain-question-diverse-sources-v6"}
 
     @staticmethod
-    def _seed_query(query: str) -> str:
-        # A question about a referenced person's attributes may be a poor
-        # match for the originating page, which only identifies that person.
-        # Keep one literal origin clause; target ranking still uses the full question.
-        if (not re.search(r"\b(?:links?|linked|instructor|professor|teacher|society)\b", query, re.I)
-                or re.search(r"\b(?:compare|comparison|both|between)\b", query, re.I)):
-            return query
-        relation = re.match(r"(.*?\b(?:page|document)\b\s+(?:links?|lists?|names?|identifies?|refers?)\b[^.!?]*\.?)",
-                            query, re.I)
-        if relation:
-            return relation[1]
-        match = re.match(r"(.*?\b(?:page|document)\b)(?=[,.])",
-                         query, re.I)
-        if match:
-            return match[1]
-        # Some questions put the relationship before the literal source title:
-        # "the instructor listed on the Orion page". Keep those original words,
-        # without the target's requested attribute diluting origin retrieval.
-        role = re.compile(r"\b(?:(?:first|second|third|last)\s+)?(?:instructor|professor|teacher|society)\b", re.I)
-        origins = []
-        for pattern in (r"\b(?:on|from)\s+(?:the\s+)?([^?.!,]{1,200}?)\s+(page|document|guide)\b",
-                        r"\bin\s+(?:the\s+)?([^?.!,]{1,200}?)\s+(guide)\b"):
-            for origin in re.finditer(pattern, query, re.I):
-                prefix = query[:origin.start()]
-                relationship = role.search(prefix)
-                if relationship:
-                    origins.append((origin.start(),
-                        f"{origin[1]} {origin[2]} {prefix[relationship.start():].strip()}"))
-        return min(origins, key=lambda item: item[0])[1] if origins else query
+    def _diverse(items, *, limit: int, per_document: int, key):
+        """Take the best items, spreading them over documents first.
+
+        A document may exceed its share only when places are left over, so a
+        question about one long document still gets a full set of passages.
+        """
+        chosen, spare, seen, counts = [], [], set(), {}
+        for item in items:
+            identity = key(item)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            document_id = item["document"].document_id
+            if counts.get(document_id, 0) < per_document:
+                counts[document_id] = counts.get(document_id, 0) + 1
+                chosen.append(item)
+            else:
+                spare.append(item)
+        chosen = chosen[:limit]
+        return chosen + spare[:limit - len(chosen)]
 
     @staticmethod
     def _passage_key(item):
@@ -232,17 +225,8 @@ class HybridGraphMind:
                 raise ManifestUnavailableError("GraphMind hybrid indexes have not been built")
             return []
         cache = {}
-        seeds = self._pool(self._seed_query(query), heads, cache)
-        chosen, counts, seed_seen = [], {}, set()
-        for item in seeds:
-            document_id = item["document"].document_id
-            key = self._passage_key(item)
-            if key not in seed_seen and item["score"] >= self.min_relevance and counts.get(document_id, 0) < 2:
-                chosen.append(item)
-                counts[document_id] = counts.get(document_id, 0) + 1
-                seed_seen.add(key)
-            if len(chosen) >= self.seed_limit:
-                break
+        seeds = [item for item in self._pool(query, heads, cache) if item["score"] >= self.min_relevance]
+        chosen = self._diverse(seeds, limit=self.seed_limit, per_document=2, key=self._passage_key)
         if not chosen:
             return []
         source_versions = {item.source_version_id for item in heads.values()}
@@ -252,22 +236,14 @@ class HybridGraphMind:
                         if documents.get(value.source_version_id) in targets}
         linked = self._pool(query, target_heads, cache, references=True) if target_heads else []
         linked_ids = {item["unit_id"] for item in linked}
-        evidence, seen, counts = [], set(), {}
         # Different bound questions produce different score scales. Interleave
         # ranked lists so both the reference origin and its target retain room.
         merged = [item for pair in zip_longest(chosen, linked) for item in pair if item is not None]
-        for item in merged:
-            body_key = self._passage_key(item)
-            document = item["document"]
-            if (body_key in seen or item["score"] < self.min_relevance
-                    or counts.get(document.document_id, 0) >= 3):
-                continue
-            evidence.append(Evidence(item["unit_id"], document.document_id, item["version"].version_id,
-                document.display_name, item["locator"], item["text"],
-                "graph" if item["unit_id"] in linked_ids else "hybrid", item["score"], item["title"]))
-            seen.add(body_key)
-            counts[document.document_id] = counts.get(document.document_id, 0) + 1
-            if len(evidence) >= self.max_evidence:
-                break
+        merged = [item for item in merged if item["score"] >= self.min_relevance]
+        evidence = [
+            Evidence(item["unit_id"], item["document"].document_id, item["version"].version_id,
+                     item["document"].display_name, item["locator"], item["text"],
+                     "graph" if item["unit_id"] in linked_ids else "hybrid", item["score"], item["title"])
+            for item in self._diverse(merged, limit=self.max_evidence, per_document=3, key=self._passage_key)]
         self.sources.assert_current(item.version_id for item in evidence)
         return evidence

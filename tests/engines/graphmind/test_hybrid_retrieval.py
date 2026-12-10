@@ -31,36 +31,6 @@ class NoDenseHits(MemoryVectorStore):
 
 
 class HybridPrimitiveTests(unittest.TestCase):
-    def test_origin_query_keeps_literal_page_identity_for_reference_questions(self):
-        from graphmind.rag.graphmind.hybrid import HybridGraphMind
-        self.assertEqual(HybridGraphMind._seed_query(
-            "The Orion page links to its instructor. When did she join?"), "The Orion page links to its instructor.")
-        self.assertEqual(HybridGraphMind._seed_query(
-            "According to the Vega course page, when did its professor join?"),
-            "According to the Vega course page")
-        for question in ("What is a page?", "Compare both instructors between the Orion page and Vega page."):
-            self.assertEqual(HybridGraphMind._seed_query(question), question)
-
-    def test_origin_query_preserves_the_role_before_a_literal_source_title(self):
-        from graphmind.rag.graphmind.hybrid import HybridGraphMind
-        examples = {
-            "In what year did the first instructor listed on the Orion Systems page join?":
-                "Orion Systems page first instructor listed",
-            "When did the professor linked from the Vega document join?":
-                "Vega document professor linked",
-            "Which society is linked under Activities in the Newcomer's guide, and name an activity on that society's page?":
-                "Newcomer's guide society is linked under Activities",
-        }
-        for question, expected in examples.items():
-            with self.subTest(question=question):
-                self.assertEqual(HybridGraphMind._seed_query(question), expected)
-        for question in ("When did the Orion instructor join?",
-                         "Who teaches on the Orion page?",
-                         "What does the society do?",
-                         "Compare the first instructor on the Orion page with the professor from the Vega document."):
-            with self.subTest(question=question):
-                self.assertEqual(HybridGraphMind._seed_query(question), question)
-
     def test_fusion_uses_ranks_without_counting_duplicates_twice(self):
         self.assertEqual(reciprocal_rank_fusion(["a", "b"], ["b", "c"]), ["b", "a", "c"])
         self.assertEqual(reciprocal_rank_fusion(["a", "a"], ["b"]), ["a", "b"])
@@ -145,7 +115,7 @@ class HybridLifecycleTests(unittest.TestCase):
                 evidence = app.retrieval.retrieve(question)
                 self.assertTrue(any("Instructor:" in item.excerpt for item in evidence))
                 self.assertTrue(any("Year joined:" in item.excerpt for item in evidence))
-                self.assertEqual(app.hybrid.reranker.seed_questions, ["OR123 page first instructor listed"])
+                self.assertEqual(app.hybrid.reranker.seed_questions, [question])  # Never rewritten.
                 self.assertTrue(app.hybrid.reranker.target_questions)
                 self.assertTrue(all(question in item for item in app.hybrid.reranker.target_questions))
 
@@ -175,13 +145,48 @@ class HybridLifecycleTests(unittest.TestCase):
                 self.assertEqual(linked[0].via, "graph")
                 self.assertTrue(reranker.pairs)
 
-    def application(self, root, *, vector=None, graph=None, baseline=None, chunk_size=2200):
+    def application(self, root, *, vector=None, graph=None, baseline=None, chunk_size=2200, reranker=None):
         settings = make_settings(root, retrieval_profile="hybrid", reranker_dir=str(root / "fixture-model"),
                                  chunk_size=chunk_size, chunk_overlap=12)
         embedding = HashEmbedding(settings.embedding_dimension)
         return GraphMindApplication(settings, vector=baseline or MemoryVectorStore(embedding),
             hybrid_vector=vector or NoDenseHits(embedding), graph=graph or MemoryGraphStore(),
-            provider=ExtractiveProvider(), reranker=FixtureReranker())
+            provider=ExtractiveProvider(), reranker=reranker or FixtureReranker())
+
+    def test_one_long_document_fills_the_evidence_but_never_crowds_out_others(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            manual = root / "manual.txt"
+            manual.write_text("\n".join(f"Zephyr rule {number}: turn the valve {number * 7} degrees. " + "Detail. " * 12
+                                        for number in range(40)), encoding="utf-8")
+            with self.application(root, chunk_size=180) as app:
+                first = run_submission(app, manual)
+                alone = app.retrieval.retrieve("What are the zephyr valve rules?")
+                self.assertGreater(first.version.expected_chunk_count, 20)
+                self.assertEqual(len(alone), app.hybrid.seed_limit)
+                self.assertEqual(len({item.excerpt for item in alone}), len(alone))
+                note = root / "note.txt"
+                note.write_text("Zephyr rule addendum: replace the valve yearly.", encoding="utf-8")
+                second = run_submission(app, note)
+                together = app.retrieval.retrieve("What are the zephyr valve rules?")
+                self.assertEqual(len(together), app.hybrid.seed_limit)
+                self.assertIn(second.document.document_id, {item.document_id for item in together})
+
+    def test_a_reranker_can_set_its_own_cut_off(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "note.txt"
+            path.write_text("Zephyr maintenance is 47 days.", encoding="utf-8")
+            class FaintReranker(FixtureReranker):
+                def score(self, question, passages):
+                    return [0.001] * len(passages)
+            for minimum, expected in ((None, 0), (0.0, 1)):
+                reranker = FaintReranker()
+                if minimum is not None:
+                    reranker.min_relevance = minimum
+                with self.subTest(minimum=minimum), self.application(root, reranker=reranker) as app:
+                    run_submission(app, path)
+                    self.assertEqual(len(app.retrieval.retrieve("zephyr maintenance")), expected)
 
     def test_lexical_only_fact_keeps_the_original_passage_beyond_800_characters(self):
         with tempfile.TemporaryDirectory() as temporary:
