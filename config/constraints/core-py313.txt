@@ -3,6 +3,7 @@
 # PyJWT/websockets reconciled with the optional profile on 2026-10-21.
 # Certifi trust update reconciled on 2026-10-22 (2026.10.19).
 # This records resolved versions; Ubuntu and both native Windows targets still require clean installs.
+# Redis and Prometheus clients added on 2026-12-10; neither needs another package.
 PyJWT==2.15.1
 PyPika==0.51.1
 PyYAML==6.0.3
@@ -63,6 +64,7 @@ opentelemetry-semantic-conventions==0.65b0
 orjson==3.12.0
 overrides==7.7.0
 packaging==26.3
+prometheus-client==0.26.0
 propcache==0.5.4
 protobuf==7.36.1
 pybase64==1.5.0
@@ -77,6 +79,7 @@ python-dotenv==1.2.3
 python-multipart==0.0.32
 pytz==2026.3.post1
 pywin32==312
+redis==8.2.0
 referencing==0.37.0
 requests==2.34.2
 requests-oauthlib==2.0.0

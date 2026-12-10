@@ -5,7 +5,10 @@ The [Docker deployment](../deploy/docker/README.md) installs the hash-pinned lis
 (adds the CPU reranker) with uv 0.11.16, MIT or Apache-2.0. Both lists are resolved
 from `pyproject.toml` under the constraint files below. Its default image families are
 Python 3.13.17/bookworm, PostgreSQL 17.11, Keycloak 26.7.5, Neo4j Community
-2026.04.0, Ollama 0.34.0 and Caddy 2.11.7; the existing Keycloak provider is
+2026.04.0, Ollama 0.34.0, Caddy 2.11.7 and Redis 8.8.6. The optional monitoring
+file adds Prometheus 3.16.0 (Apache-2.0) and Grafana 13.4.0 (AGPL-3.0). Redis is
+licensed under RSALv2, SSPLv1 or AGPL-3.0. Redis and Grafana are run as their
+publishers' unmodified images, downloaded by the operator, in their own containers. The existing Keycloak provider is
 built with Temurin 21.0.12.1. Version tags and Debian build packages have not
 received container digest/OS inventory/runtime qualification. That remains
 separate from existing native results and Python wheel hashes. No model weights
@@ -43,11 +46,13 @@ build/test prerequisite, not a production application runtime dependency.
 | REST API and its OpenAPI description | `fastapi==0.166.0` (MIT) |
 | REST file uploads | `python-multipart==0.0.32` (Apache-2.0) |
 | ASGI process | `uvicorn==0.53.0` |
+| Remembered answers and shared request limits | `redis==8.2.0` (MIT) |
+| Private operating figures | `prometheus-client==0.26.0` (Apache-2.0 and BSD-2-Clause) |
 | Test/build command | `build==1.6.0` |
 | Build backend | `setuptools==80.9.0` |
 | Wheel construction | `wheel==0.45.1` |
 
-[`config/constraints/core-py313.txt`](../config/constraints/core-py313.txt) captures the 98-distribution core baseline (direct,
+[`config/constraints/core-py313.txt`](../config/constraints/core-py313.txt) captures the 100-distribution core baseline (direct,
 build, test and transitive) originally resolved for CPython 3.13 Windows
 x86-64 with pip 26.2.1. A clean constrained Windows virtual-environment install
 and `pip check` passed on 2026-09-16. This file is an auditable resolver snapshot,

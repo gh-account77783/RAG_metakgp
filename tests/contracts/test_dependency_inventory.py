@@ -109,7 +109,7 @@ class DependencyInventoryTests(unittest.TestCase):
             for line in CONSTRAINTS_PATH.read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.startswith("#")
         ]
-        self.assertEqual(len(requirements), 98)
+        self.assertEqual(len(requirements), 100)
         self.assertTrue(all(re.fullmatch(r"[A-Za-z0-9_.-]+==[^\s]+", item) for item in requirements))
         names = [item.split("==", 1)[0].replace("_", "-").casefold() for item in requirements]
         self.assertEqual(len(names), len(set(names)))
