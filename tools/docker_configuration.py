@@ -28,7 +28,7 @@ MODELS = {
                 'answer_model': 'us.anthropic.claude-haiku-5-5', 'answer_max_retries': 2},
     # Everything on this machine, from a retained models folder.
     'ollama': {'embedding_provider': 'ollama', 'embedding_model': 'bge-m3', 'embedding_dimension': 1024,
-               'reranker_provider': 'local', 'reranker_dir': '/models/reranker', 'answer_provider': 'ollama',
+               'reranker_provider': 'none', 'answer_provider': 'ollama',
                'answer_mode': 'local', 'answer_model': 'qwen3:4b', 'answer_timeout_seconds': 240},
     # No model at all: checks an installation without keys, downloads or cost.
     'diagnostic': {'embedding_provider': 'hash', 'embedding_dimension': 384, 'reranker_provider': 'none',
@@ -37,7 +37,7 @@ MODELS = {
 REQUIRED = {'schema_version', 'mode', 'models', 'project_name', 'secret_gid'}
 OPTIONAL = {'reader_host', 'identity_host', 'acme_email', 'smtp_file', 'google_file', 'models_dir',
             'imports_dir', 'bedrock_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
-            'reranker_model', 'signup'}
+            'reranker_model', 'local_reranker', 'signup'}
 LOCAL_PORTS = (8000, 8001)
 
 
@@ -71,6 +71,10 @@ def model_settings(profile):
             if not isinstance(profile[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:@+-]*', profile[key]):
                 raise ValueError('Supply plain model identifiers')
             values[key] = profile[key]
+    if profile.get('local_reranker'):  # More careful ranking, but minutes per answer without a fast CPU.
+        if profile['local_reranker'] is not True or profile['models'] != 'ollama':
+            raise ValueError('local_reranker is true or false, and only with ollama models')
+        values.update(reranker_provider='local', reranker_dir='/models/reranker')
     key = None
     if profile['models'] == 'bedrock':
         values['embedding_model_id'] = values['embedding_model']
@@ -148,8 +152,9 @@ def render(profile, output):
     folders = {key: directory(profile[key + '_dir']) if profile.get(key + '_dir') else output / key
                for key in ('models', 'imports')}
     if profile['models'] == 'ollama' and any(
-            not (folders['models'] / part).is_dir() for part in ('ollama', 'reranker')):
-        raise ValueError('models_dir needs retained ollama and reranker folders')
+            not (folders['models'] / part).is_dir()
+            for part in (('ollama', 'reranker') if profile.get('local_reranker') else ('ollama',))):
+        raise ValueError('models_dir needs a retained ollama folder, and reranker if local_reranker is on')
     named = [folders[key] for key in ('models', 'imports') if profile.get(key + '_dir')]
     paths = [output, *named]
     if any(a.is_relative_to(b) or b.is_relative_to(a) for i, a in enumerate(paths) for b in paths[i+1:]):
@@ -195,12 +200,12 @@ def render(profile, output):
     reader_env = {key: value for key, value in values.items() if key != 'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'}
     admin_env = {key: values[key] for key in ('GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET', 'NEO4J_PASSWORD',
                                               'GRAPHMIND_BEDROCK_API_KEY') if key in values}
-    private_models = profile['models'] == 'ollama'
+    private_models, reranking = profile['models'] == 'ollama', bool(profile.get('local_reranker'))
     compose = {
         'COMPOSE_PROJECT_NAME': profile['project_name'], 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
         'COMPOSE_PROFILES': 'ollama' if private_models else '',
-        'GRAPHMIND_REQUIREMENTS': 'local' if private_models else 'hosted',
-        'GRAPHMIND_APP_MEMORY': '6g' if private_models else '2g',
+        'GRAPHMIND_REQUIREMENTS': 'local' if reranking else 'hosted',
+        'GRAPHMIND_APP_MEMORY': '6g' if reranking else '2g',
         'GRAPHMIND_MODELS_DIR': folders['models'].as_posix(), 'GRAPHMIND_IMPORTS_DIR': folders['imports'].as_posix(),
         'GRAPHMIND_READER_URL': place['reader_url'], 'GRAPHMIND_IDENTITY_URL': place['identity_url'],
         'GRAPHMIND_READER_HOST': place['reader_host'], 'GRAPHMIND_IDENTITY_HOST': place['identity_host'],

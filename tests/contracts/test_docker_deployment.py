@@ -89,18 +89,26 @@ class DockerConfigurationTests(unittest.TestCase):
         for line in ('GRAPHMIND_BIND_IP="0.0.0.0"', 'GRAPHMIND_PORT_A="80"', 'GRAPHMIND_PORT_B="443"'):
             self.assertIn(line, compose)
 
-    def test_private_models_select_the_larger_image_and_the_model_server(self):
-        for part in ('ollama', 'reranker'):
-            (self.root / 'weights' / part).mkdir(parents=True)
-        output = self.root / 'private-models'
-        prepare({**self.profile, 'models': 'ollama', 'bedrock_key_file': None,
-                 'models_dir': str(self.root / 'weights')}, output)
-        settings = self.load(output)
-        self.assertEqual((settings.answer_mode, settings.reranker_provider, settings.bedrock_api_key),
-                         ('local', 'local', ''))
-        compose = (output / 'compose.env').read_text()
-        self.assertIn('COMPOSE_PROFILES="ollama"', compose)
-        self.assertIn('GRAPHMIND_REQUIREMENTS="local"', compose)
+    def test_private_models_select_the_model_server_and_reranking_the_larger_image(self):
+        (self.root / 'weights' / 'ollama').mkdir(parents=True)
+        private = {**self.profile, 'models': 'ollama', 'bedrock_key_file': None,
+                   'models_dir': str(self.root / 'weights')}
+        for name, extra, reranker, image in (('private-models', {}, 'none', 'hosted'),
+                                             ('reranking', {'local_reranker': True}, 'local', 'local')):
+            if extra:
+                with self.assertRaises(ValueError):  # Its weights must be there first.
+                    prepare({**private, **extra}, self.root / 'missing')
+                (self.root / 'weights' / 'reranker').mkdir()
+            output = self.root / name
+            prepare({**private, **extra}, output)
+            settings = self.load(output)
+            self.assertEqual((settings.answer_mode, settings.reranker_provider, settings.bedrock_api_key),
+                             ('local', reranker, ''))
+            compose = (output / 'compose.env').read_text()
+            self.assertIn('COMPOSE_PROFILES="ollama"', compose)
+            self.assertIn(f'GRAPHMIND_REQUIREMENTS="{image}"', compose)
+        with self.assertRaises(ValueError):
+            prepare({**self.profile, 'local_reranker': True}, self.root / 'hosted-reranking')
         output = self.root / 'no-models'
         prepare({**self.profile, 'models': 'diagnostic', 'bedrock_key_file': None}, output)
         self.assertEqual(self.load(output).answer_provider, 'extractive')
