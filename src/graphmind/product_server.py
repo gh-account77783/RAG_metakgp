@@ -26,6 +26,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from .access import Access, access_for
+from .api import API_PREFIX, create_api, error as api_error
 from .config import Settings
 from .errors import (
     DocumentNotFoundError, GraphMindError, IdentityError, IdentityGrantRejectedError, IdentityResponseError,
@@ -75,6 +76,22 @@ class GraphMindTokenVerifier(TokenVerifier):
         )
 
 
+_ROUTES = {"/", "/login", "/signup", "/auth/callback", "/auth/refresh", "/logout",
+           "/api/ask", "/api/search", "/api/catalog", "/health/live", "/health/ready", "/mcp",
+           "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
+           "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/openapi.json"}
+
+
+def _route_name(path: str) -> str:
+    """Name a route for the access log without recording identifiers or unknown paths."""
+    if path in _ROUTES:
+        return path
+    for prefix in ("/v1/documents/", "/v1/jobs/", "/documents/"):
+        if path.startswith(prefix):
+            return prefix + "{id}" if prefix != "/documents/" else "/documents/{document_id}"
+    return "<unmatched>"
+
+
 class ProductBoundary:
     """Handle identity outages before SDK auth and emit query-free access records."""
 
@@ -85,12 +102,7 @@ class ProductBoundary:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        path = scope.get("path", "")
-        known = {"/", "/login", "/signup", "/auth/callback", "/auth/refresh", "/logout",
-                 "/api/ask", "/api/search", "/api/catalog", "/health/live", "/health/ready", "/mcp",
-                 "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
-                 "/assets/notices.txt"}
-        route = path if path in known else "/documents/{document_id}" if path.startswith("/documents/") else "<unmatched>"
+        route = _route_name(scope.get("path", ""))
 
         async def safe_send(message):
             if message["type"] == "http.response.start":
@@ -107,7 +119,9 @@ class ProductBoundary:
             try:
                 verified = await self.verifier.verify_token(token)
             except IdentityError:
-                return await _error(503, "identity_unavailable", "Identity service is unavailable")(scope, receive, safe_send)
+                failure = api_error if scope.get("path", "").startswith(API_PREFIX + "/") else _error
+                return await failure(503, "identity_unavailable", "Identity service is unavailable")(
+                    scope, receive, safe_send)
             context = self.verifier.cached.set((token, verified))
         try:
             await self.app(scope, receive, safe_send)
@@ -837,4 +851,5 @@ def create_product_server(
         max_request_body_size=settings.browser_max_request_bytes,
         transport_security=_transport_security(settings),
     )
+    app.mount(API_PREFIX, create_api(settings, application, reader, selected_authority, reader_work))
     return server, ProductBoundary(app, verifier)

@@ -307,6 +307,27 @@ class MetadataStore:
             ).fetchall()
         return [{key: str(row[key]) for key in ("collection_id", "name", "created_at")} for row in rows]
 
+    def visible_collections(self, readable: frozenset[str] | None) -> list[dict[str, str]]:
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT collection_id, name, created_at FROM collections ORDER BY name, collection_id").fetchall()
+        return [{key: str(row[key]) for key in ("collection_id", "name", "created_at")} for row in rows
+                if readable is None or row["collection_id"] in readable]
+
+    def collection_exists(self, collection_id: str) -> bool:
+        with self.connection() as connection:
+            return connection.execute("SELECT 1 FROM collections WHERE collection_id = ?",
+                                      (collection_id,)).fetchone() is not None
+
+    def ensure_collection(self, owner: str, name: str) -> str:
+        """Return the owner's collection with this name, creating it the first time."""
+        with self.transaction() as connection:
+            connection.execute(
+                """INSERT INTO collections(collection_id, owner, name, created_at) VALUES (?, ?, ?, ?)
+                   ON CONFLICT(owner, name) DO NOTHING""", (str(uuid.uuid4()), owner, name, utc_now()))
+            return str(connection.execute("SELECT collection_id FROM collections WHERE owner = ? AND name = ?",
+                                          (owner, name)).fetchone()[0])
+
     def collection_ids(self, owner: str) -> frozenset[str]:
         return frozenset(item["collection_id"] for item in self.collections(owner))
 
@@ -950,6 +971,14 @@ class MetadataStore:
         with self.connection() as connection:
             rows = connection.execute("SELECT * FROM jobs ORDER BY created_at, job_id").fetchall()
         return [self._job(row) for row in rows]
+
+    def latest_jobs(self, document_id: str | None = None) -> dict[str, Job]:
+        """The newest job of each document, or of one document."""
+        with self.connection() as connection:
+            rows = connection.execute(
+                "SELECT * FROM jobs WHERE ? IS NULL OR document_id = ? ORDER BY created_at, job_id",
+                (document_id, document_id)).fetchall()
+        return {str(row["document_id"]): self._job(row) for row in rows}
 
     def job(self, job_id: str) -> Job | None:
         with self.connection() as connection:

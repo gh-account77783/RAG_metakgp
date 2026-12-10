@@ -57,6 +57,10 @@ class DocumentNotFoundError(GraphMindError):
     code = "document_not_found"
 
 
+class CollectionNotFoundError(GraphMindError):
+    code = "collection_not_found"
+
+
 class CollectionConflictError(GraphMindError):
     code = "collection_conflict"
 
