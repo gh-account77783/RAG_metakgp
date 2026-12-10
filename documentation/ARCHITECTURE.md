@@ -123,7 +123,8 @@ fused order. The local choice requires an explicitly retained, verified
 download or hosted fallback. The worker loads safetensors locally, verifies the
 retained inventory, uses CPU inference and exits after each call to release weights.
 Calls share a host-local inference lock. Set `retrieval_seed_limit=8` for the initial
-hybrid recipe; existing evidence and context limits still apply. Hybrid references
+hybrid recipe; existing evidence and context limits still apply. Places left over carry
+the text that follows the best passages, so a list is not cut off where a passage ends. Hybrid references
 use document scope; the legacy chunk-scope setting does not change this algorithm.
 
 Import/reindex under the selected profile builds its recipe through the existing

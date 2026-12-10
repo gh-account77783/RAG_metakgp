@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,7 @@ from graphmind.storage import MemoryGraphStore, MemoryVectorStore
 from graphmind.rag.components.artifacts import DerivedArtifactStore
 from graphmind.rag.components.index_contracts import IndexRecipe
 from graphmind.rag.components.ranking import reciprocal_rank_fusion
+from graphmind.rag.graphmind.hybrid import HybridGraphMind
 from graphmind.rag.graphmind.lexical import LexicalIndex
 from tests.unit.test_ingestion_lifecycle import make_app, make_settings, run_submission
 
@@ -163,14 +165,40 @@ class HybridLifecycleTests(unittest.TestCase):
                 first = run_submission(app, manual)
                 alone = app.retrieval.retrieve("What are the zephyr valve rules?")
                 self.assertGreater(first.version.expected_chunk_count, 20)
-                self.assertEqual(len(alone), app.hybrid.seed_limit)
+                self.assertGreaterEqual(len(alone), app.hybrid.seed_limit)
                 self.assertEqual(len({item.excerpt for item in alone}), len(alone))
                 note = root / "note.txt"
                 note.write_text("Zephyr rule addendum: replace the valve yearly.", encoding="utf-8")
                 second = run_submission(app, note)
                 together = app.retrieval.retrieve("What are the zephyr valve rules?")
-                self.assertEqual(len(together), app.hybrid.seed_limit)
+                self.assertGreaterEqual(len(together), app.hybrid.seed_limit)
                 self.assertIn(second.document.document_id, {item.document_id for item in together})
+
+    def test_the_best_document_keeps_half_the_places_among_many(self):
+        # A long list continues over several passages; other files must not push them out.
+        items = [{"document": SimpleNamespace(document_id=name), "id": f"{name}{number}"}
+                 for name in "abcd" for number in range(5)]
+        chosen = HybridGraphMind._diverse(items, limit=8, key=lambda item: item["id"])
+        self.assertEqual([item["id"] for item in chosen], ["a0", "a1", "a2", "a3", "b0", "b1", "b2", "b3"])
+        only = HybridGraphMind._diverse(items[:5], limit=8, key=lambda item: item["id"])
+        self.assertEqual(len(only), 5)
+
+    def test_a_list_that_runs_into_the_next_passage_is_not_cut_off(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "guide.txt").write_text("\n".join(
+                [f"Unrelated remark {number} about gardens and weather." for number in range(30)]
+                + ["The zephyr launch steps in order, beginning with: open hatch, check seals,",
+                   "prime pump, wait a minute, afterwards release clamp, finally signal tower."]
+                + [f"Unrelated remark {number} about kitchens and music." for number in range(30)]), encoding="utf-8")
+            with self.application(root, chunk_size=90) as app:
+                run_submission(app, root / "guide.txt")
+                evidence = app.retrieval.retrieve("What are the zephyr launch steps?")
+                first = next(place for place, item in enumerate(evidence) if "zephyr launch" in item.excerpt)
+                self.assertNotIn("release clamp", evidence[first].excerpt)
+                self.assertIn("release clamp", evidence[first + 1].excerpt)
+                self.assertLessEqual(len(evidence), app.hybrid.max_evidence)
+                self.assertEqual(len({item.citation_id for item in evidence}), len(evidence))
 
     def test_a_reranker_can_set_its_own_cut_off(self):
         with tempfile.TemporaryDirectory() as temporary:

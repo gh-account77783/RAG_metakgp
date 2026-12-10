@@ -44,16 +44,17 @@ class HybridGraphMind:
                 "reranker": (self.reranker.identity() if hasattr(self.reranker, "identity")
                              else {"implementation": type(self.reranker).__name__}),
                 "candidate_limit": 50, "rrf_k": 60, "min_relevance": self.min_relevance,
-                "reference_hops": 1, "per_source_evidence_preference": 3,
-                "query_recipe": "plain-question-diverse-sources-v6"}
+                "reference_hops": 1, "per_source_evidence_share": 0.5,
+                "query_recipe": "plain-question-continued-passages-v7"}
 
     @staticmethod
-    def _diverse(items, *, limit: int, per_document: int, key):
-        """Take the best items, spreading them over documents first.
+    def _diverse(items, *, limit: int, key):
+        """Take the best items, letting one document fill at most half the places.
 
-        A document may exceed its share only when places are left over, so a
+        A document may exceed its half only when places are left over, so a
         question about one long document still gets a full set of passages.
         """
+        per_document = max(1, limit // 2)
         chosen, spare, seen, counts = [], [], set(), {}
         for item in items:
             identity = key(item)
@@ -68,6 +69,25 @@ class HybridGraphMind:
                 spare.append(item)
         chosen = chosen[:limit]
         return chosen + spare[:limit - len(chosen)]
+
+    def _continued(self, items: list[dict], cache: dict) -> list[dict]:
+        """Follow the best passages with the text that comes next, while there is room.
+
+        A list or explanation often runs past the end of a passage, and its rest
+        seldom repeats the words that were searched for.
+        """
+        result = list(items)
+        taken = {self._passage_key(item) for item in items}
+        for item in items[:self.max_evidence // 3]:
+            if len(result) >= self.max_evidence:
+                break
+            passages = list(next(found for found in cache.values() if item["unit_id"] in found).values())
+            position = next(place for place, found in enumerate(passages) if found["unit_id"] == item["unit_id"])
+            following = passages[position + 1:position + 2]
+            if following and self._passage_key(following[0]) not in taken:
+                taken.add(self._passage_key(following[0]))
+                result.insert(result.index(item) + 1, {**following[0], "score": item["score"]})
+        return result
 
     @staticmethod
     def _passage_key(item):
@@ -226,7 +246,7 @@ class HybridGraphMind:
             return []
         cache = {}
         seeds = [item for item in self._pool(query, heads, cache) if item["score"] >= self.min_relevance]
-        chosen = self._diverse(seeds, limit=self.seed_limit, per_document=2, key=self._passage_key)
+        chosen = self._diverse(seeds, limit=self.seed_limit, key=self._passage_key)
         if not chosen:
             return []
         source_versions = {item.source_version_id for item in heads.values()}
@@ -244,6 +264,7 @@ class HybridGraphMind:
             Evidence(item["unit_id"], item["document"].document_id, item["version"].version_id,
                      item["document"].display_name, item["locator"], item["text"],
                      "graph" if item["unit_id"] in linked_ids else "hybrid", item["score"], item["title"])
-            for item in self._diverse(merged, limit=self.max_evidence, per_document=3, key=self._passage_key)]
+            for item in self._continued(
+                self._diverse(merged, limit=self.max_evidence, key=self._passage_key), cache)]
         self.sources.assert_current(item.version_id for item in evidence)
         return evidence
