@@ -74,13 +74,17 @@ class ErrorReply(BaseModel):
 
 # Documented for every call. The boundary below is what enforces sign-in.
 _ERRORS: dict[int | str, dict[str, Any]] = {
+    400: {"model": ErrorReply, "description": "Not readable"},
     401: {"model": ErrorReply, "description": "No valid access token"},
     403: {"model": ErrorReply, "description": "Not allowed"},
     404: {"model": ErrorReply, "description": "Missing, or not yours"},
     409: {"model": ErrorReply, "description": "Busy or changed; try again"},
     413: {"model": ErrorReply, "description": "Too large"},
+    415: {"model": ErrorReply, "description": "Unsupported file type"},
     422: {"model": ErrorReply, "description": "Not valid"},
+    502: {"model": ErrorReply, "description": "A service behind the API replied badly; try again"},
     503: {"model": ErrorReply, "description": "A service behind the API is unavailable; try again"},
+    504: {"model": ErrorReply, "description": "A service behind the API was too slow; try again"},
 }
 
 
@@ -274,7 +278,10 @@ def create_api(settings: Settings, application: Any, reader: ReaderService, auth
     @api.exception_handler(HTTPException)
     async def http_error(_: Request, exc: HTTPException):
         code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code, "invalid_request")
-        return error(exc.status_code, code, "The request could not be handled")
+        response = error(exc.status_code, code, "The request could not be handled")
+        if "Allow" in (exc.headers or {}):
+            response.headers["Allow"] = exc.headers["Allow"]
+        return response
 
     def caller(request: Request) -> tuple[IdentityPrincipal, Access]:
         principal = request.state.principal

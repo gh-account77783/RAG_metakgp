@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
+from graphmind.api import _STATUS
 from graphmind.errors import IdentityUnavailableError, OcrRequiredError
 from graphmind.product_server import ACCESS_COOKIE, create_product_server
 from tests.contracts.test_app_isolation import CALLERS, QUESTION, READ, IsolationCase, principal
@@ -94,6 +95,10 @@ class SignInTests(ApiCase):
                 with self.subTest(method=method, path=path):
                     self.assertEqual(call["security"], [{"HTTPBearer": []}])
                     self.assertIn("ErrorReply", json.dumps(call["responses"]["401"]))
+                    self.assertLessEqual({str(status) for status in _STATUS.values()}, set(call["responses"]))
+        refused = self.call("PUT", "/me")
+        self.assert_error(refused, 405, "method_not_allowed")
+        self.assertIn("GET", refused.headers["allow"])
 
     def test_me_describes_the_caller(self):
         self.assertEqual(self.call("GET", "/me").json(),
