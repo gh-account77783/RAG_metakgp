@@ -40,19 +40,46 @@ Or, to start over and delete those documents for good, stop it and run:
 Which AI models should answer questions?
   1) NVIDIA's hosted models. Needs a trial key from https://build.nvidia.com
   2) Amazon Bedrock. Needs a Bedrock key.
-  3) None, just to look around. No key; answers are copied sentences.
-With 1 and 2, passages from your documents are sent to that service.
+  3) A model on this computer, through Ollama. Free and private, and no key. Downloads about
+     12 GB, needs 16 GB of memory, and is slow without an NVIDIA graphics card.
+  4) Any other service that speaks the OpenAI API. Needs its address, model names and key.
+  5) None, just to look around. No key; answers are copied sentences.
+With 1, 2 and 4, passages from your documents are sent to that service.
 MENU
-  read -rp "Choose 1, 2 or 3: " choice
-  case "$choice" in 1) models=nvidia ;; 2) models=bedrock ;; 3) models=diagnostic ;; *) fail "Choose 1, 2 or 3." ;; esac
+  read -rp "Choose 1 to 5: " choice
+  case "$choice" in 1) models=nvidia ;; 2) models=bedrock ;; 3) models=ollama ;; 4) models=custom ;;
+    5) models=diagnostic ;; *) fail "Choose a number from 1 to 5." ;; esac
+  more=()
+  if [ "$models" = custom ]; then
+    read -rp "Address, such as https://api.openai.com/v1: " value; more+=(--base-url "$value")
+    read -rp "Model that answers: " value; more+=(--answer-model "$value")
+    read -rp "Embedding model, for searching (leave empty to run one on this computer): " value
+    if [ -n "$value" ]; then
+      more+=(--search-model "$value")
+      read -rp "How many numbers its vectors hold, such as 1536: " value; more+=(--dimension "$value")
+    fi
+  fi
+  case " $models ${more[*]} " in *" ollama "*|*" custom "*)
+    if [[ " ${more[*]} " != *" --search-model "* ]] && { [ -e /usr/lib/wsl/lib/libcuda.so.1 ] \
+        || docker info 2>/dev/null | grep -q '^ *Runtimes:.*nvidia'; }; then more+=(--gpu); fi ;; esac
+  case "$models" in nvidia|ollama|custom)
+    echo
+    echo "Connecting facts helps with questions that need more than one file. For that, the model reads"
+    echo "every passage you upload, in the background: about one request for each."
+    read -rp "Connect facts across files? (y/N) " value
+    case "$value" in [yY]*) more+=(--facts) ;; esac ;; esac
   key=()
-  if [ "$models" != diagnostic ]; then
+  case "$models" in nvidia|bedrock|custom)
     read -rsp "Paste your key and press Enter (it stays hidden): " value; echo
     file=$(mktemp); trap 'rm -f "$file"' EXIT  # Readable only by you, and removed when this ends.
     printf '%s' "$value" > "$file"; unset value
-    key=(--key-file "$file")
-  fi
-  python3 "$here/tools/docker_configuration.py" --models "$models" "${key[@]}" "${monitoring[@]}" "$folder" >/dev/null
+    key=(--key-file "$file") ;; esac
+  python3 "$here/tools/docker_configuration.py" --models "$models" "${key[@]}" "${more[@]}" "${monitoring[@]}" "$folder" >/dev/null
+fi
+
+if grep -q download-models "$folder/gm" && [ ! -e "$folder/models/ollama/.complete" ]; then
+  say "Downloading the models that run on this computer."
+  "$folder/gm" download-models || fail "The download did not finish. Run ./setup.sh again to carry on."
 fi
 
 say "Starting. The first time, this downloads and builds for several minutes."
@@ -69,6 +96,12 @@ if [ "$new" ]; then
   say "Your account:"
   "$folder/gm" admin accounts create "$email" --admin \
     || say "No account was made. Try again: $folder/gm admin accounts create YOUR-EMAIL --admin"
+fi
+
+if [ "$new" ] && ! checked=$("$folder/gm" admin models 2>/dev/null); then
+  say "A model did not work. After correcting reader.toml or reader.env in $folder, run:
+  $folder/gm restart reader worker && $folder/gm admin models"
+  echo "$checked"
 fi
 
 say "GraphMind is ready: $address"
