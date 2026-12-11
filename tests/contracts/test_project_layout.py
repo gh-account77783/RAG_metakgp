@@ -11,9 +11,14 @@ from graphmind.rag.components.contracts import Evidence, Outcome, ProviderAnswer
 from graphmind.rag.registry import ENGINE_CATALOG, engine_spec
 from graphmind.web.assets import ASSET_NAMES, read_asset
 from tests.support.paths import REPOSITORY
+from tools import frontend_assets
 
 
 class ProjectLayoutTests(unittest.TestCase):
+    def test_the_web_page_was_rebuilt_after_its_source_changed(self):
+        # Packaging refuses it otherwise, which would only show in a fresh install.
+        frontend_assets.verify(REPOSITORY)
+
     def test_compatibility_facades_alias_the_canonical_classes(self):
         owners = {
             "domain": {"rag.components.contracts": (
