@@ -54,6 +54,9 @@ class PlainCodeCheckTests(unittest.TestCase):
             with self.subTest(claim=claim):
                 self.assertTrue(clearly_unsupported(claim, source))
         self.assertFalse(clearly_unsupported("Approval takes 5 days.", "Approval takes five days."))
+        self.assertFalse(clearly_unsupported("The fee is $1,050.", "The fee is $1,050.00."))
+        self.assertTrue(clearly_unsupported("The fee is $50.50.", "The fee is $50.00."))
+        self.assertTrue(clearly_unsupported("Use version 2.1.", "Use version 2.10."))
 
 
 class LabelTests(unittest.TestCase):

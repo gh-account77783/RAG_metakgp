@@ -17,9 +17,13 @@ _WORDS = {word: str(value) for names in (
 ) for value, word in enumerate(names) if word}
 
 
+def _digits(text: str) -> set[str]:
+    """Numbers as written in figures, so that 1,050.00 and 1050 are the same."""
+    return {re.sub(r"\.00$", "", re.sub(r",(?=\d{3}\b)", "", value)) for value in _NUMBER.findall(text)}
+
+
 def _numbers(text: str) -> set[str]:
-    found = {re.sub(r",(?=\d{3}\b)", "", value) for value in _NUMBER.findall(text)}
-    return found | {_WORDS[word] for word in re.findall(r"[a-z]+", text.casefold()) if word in _WORDS}
+    return _digits(text) | {_WORDS[word] for word in re.findall(r"[a-z]+", text.casefold()) if word in _WORDS}
 
 
 def _plain(text: str) -> str:
@@ -28,8 +32,7 @@ def _plain(text: str) -> str:
 
 def clearly_unsupported(claim: str, sources: str) -> bool:
     """Facts ordinary code can settle: a number or quotation the sources do not contain."""
-    digits = {re.sub(r",(?=\d{3}\b)", "", value) for value in _NUMBER.findall(claim)}
-    if digits - _numbers(sources):
+    if _digits(claim) - _numbers(sources):
         return True
     available = _plain(sources)
     return any(_plain(quote) not in available for quote in _QUOTE.findall(claim))
