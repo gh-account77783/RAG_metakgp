@@ -5,6 +5,7 @@ from collections.abc import Callable
 import logging
 import math
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -106,6 +107,9 @@ class OpenAIEmbedding(HostedEmbedding):
                                 "dimensions": self.dimension}
         if self.model.startswith("nvidia/"):  # These embed questions and passages differently.
             body["input_type"] = "query" if question else "passage"
+            # They also read pictures, and refuse any text that starts like a link to one.
+            body["input"] = [f"text: {text}" if re.match(r"\s*(?:data:|[a-z][a-z0-9+.-]*://)", text, re.I) else text
+                             for text in texts]
         payload = self.client.post("/embeddings", body, timeout=self.timeout)
         return [item["embedding"] for item in sorted(payload["data"], key=lambda item: item["index"])]
 

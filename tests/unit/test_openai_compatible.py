@@ -119,6 +119,23 @@ class EmbeddingTests(unittest.TestCase):
         self.assertEqual(OpenAIEmbedding(api, "m", dimension=2).embed_many(["a", "b"]), [[1, 0], [0, 1]])
         self.assertNotIn("input_type", transport.calls[0][3])
 
+    def test_nvidia_never_takes_text_for_a_link_to_an_image(self):
+        sent = []
+
+        class Client:
+            base_url, api_key = "https://models.example.test/v1", "x"
+
+            def post(self, path, body, *, timeout):
+                sent.extend(body["input"])
+                return {"data": [{"index": number, "embedding": [1.0, 0.0]} for number in range(len(body["input"]))]}
+        texts = ["https://a.example/x", " HTTP://A.EXAMPLE says no", "data:image/png;base64,AA", "file:///etc/hosts",
+                 "Note: see https://a.example", "data is here"]
+        OpenAIEmbedding(Client(), "nvidia/embed", dimension=2).embed_many(texts)
+        self.assertEqual(sent, [*("text: " + text for text in texts[:4]), *texts[4:]])
+        sent.clear()
+        OpenAIEmbedding(Client(), "other/embed", dimension=2).embed_many(texts)
+        self.assertEqual(sent, texts)
+
     def test_nvidia_models_are_told_questions_from_passages(self):
         api, transport = client(vectors((0, [1, 0])), vectors((0, [1, 0])))
         embedding = OpenAIEmbedding(api, "nvidia/m", dimension=2)
