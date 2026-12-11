@@ -131,6 +131,7 @@ class IsolatedExtractor:
                     "max_archive_entries": self.settings.max_archive_entries,
                     "max_archive_uncompressed_bytes": self.settings.max_archive_uncompressed_bytes,
                     "max_pdf_pages": self.settings.max_pdf_pages,
+                    "passage_chars": self.settings.chunk_size,
                 },
                 "csv_delimiter": self.settings.csv_delimiter,
             }

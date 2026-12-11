@@ -27,7 +27,7 @@ class HybridGraphMind:
     def __init__(self, indexes: IndexRepository, sources: SourceService, artifacts: DerivedArtifactStore,
                  vector: VectorStore, graph: GraphStore, installation_id: str, reranker, *,
                  max_evidence: int = 12, max_question_chars: int = 2000, min_relevance: float = 0.05,
-                 min_vector_score: float = 0.02, seed_limit: int = 8, graph_limit: int = 8):
+                 min_vector_score: float = 0.02, seed_limit: int = 10, graph_limit: int = 8):
         self.indexes, self.sources, self.artifacts = indexes, sources, artifacts
         self.vector, self.graph, self.installation_id = vector, graph, installation_id
         self.reranker = reranker
@@ -168,8 +168,10 @@ class HybridGraphMind:
             version = self.indexes.metadata.version(index.source_version_id)
             document, _ = self.sources.active(version.document_id, version.version_id)
             chunks = self.indexes.metadata.all_chunks_for_version(version.version_id)
-            return (chunks[0].text.splitlines()[0][:500] if chunks and
-                    chunks[0].locator.startswith('heading "') else document.display_name)
+            opening = chunks[0].text.splitlines()[0] if chunks and chunks[0].text else ""
+            titled = opening and (chunks[0].locator.startswith('heading "')
+                                  or f' under "{opening}"' in chunks[0].locator)
+            return opening[:500] if titled else document.display_name
         titles = {key: source_title(index) for key, index in heads.items()} if references else {}
         search_query = query + ("\nReferenced documents: " + "; ".join(titles.values()) if references else "")
         lexical = self.lexical.search(search_query, index_ids=identifiers, limit=50)

@@ -139,9 +139,8 @@ class FormatMatrixTests(unittest.TestCase):
                 submission = run_submission(app, source)
                 chunks = app.metadata.all_chunks_for_version(submission.version.version_id)
                 locators = " ".join(chunk.locator for chunk in chunks)
-                self.assertIn("heading", locators)
-                self.assertIn("table", locators)
-                self.assertIn("code block", locators)
+                self.assertIn('line 1 to line 2 under "Setup"', locators)
+                self.assertIn('line 4 to line 10 under "Setup"', locators)
                 self.assertIn("details.txt", {ref for chunk in chunks for ref in chunk.reference_names})
                 self.assertIn("raw_html_is_untrusted_text", submission.warnings)
                 self.assertIn("external_links_are_not_fetched", submission.warnings)
@@ -188,11 +187,59 @@ class FormatMatrixTests(unittest.TestCase):
                 chunks = app.metadata.all_chunks_for_version(submission.version.version_id)
                 locators = " ".join(chunk.locator for chunk in chunks)
                 self.assertIn("paragraph 1", locators)
-                self.assertIn("table 1 row 1 columns 1-2", locators)
+                self.assertIn("table 1 row 1", locators)
                 self.assertIn("embedded_objects_and_external_relationships_are_not_processed", submission.warnings)
                 self.assertEqual(
                     (app.settings.data_dir / submission.version.private_file_ref).read_bytes(), payload
                 )
+
+    def word_file(self, paragraphs):
+        """Each paragraph is its text, or (style, text)."""
+        body = "".join(
+            f'<w:p><w:pPr><w:pStyle w:val="{style}"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>'
+            for style, text in (item if isinstance(item, tuple) else ("Normal", item) for item in paragraphs))
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
+        return output.getvalue()
+
+    def passages(self, root, name, content, *, chunk_size):
+        (root / name).write_bytes(content)
+        with make_app(root, settings=make_settings(root, chunk_size=chunk_size)) as app:
+            submission = run_submission(app, root / name)
+            return [(item.locator, item.text) for item in
+                    app.metadata.all_chunks_for_version(submission.version.version_id)]
+
+    def test_short_paragraphs_share_a_passage_with_their_heading(self):
+        lines = ["Leave policy", "Ask your manager.", "Give two weeks' notice.", "Carry over five days."]
+        word = self.word_file([("Heading1", lines[0]), *lines[1:]])
+        markdown = ("# " + "\n\n".join(lines)).encode()
+        for name, content, locator in (("a.docx", word, 'paragraph 1 to paragraph 4 under "Leave policy"'),
+                                       ("a.md", markdown, 'line 1 to line 7 under "Leave policy"')):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                self.assertEqual(self.passages(Path(temporary), name, content, chunk_size=400),
+                                 [(locator, "\n\n".join(lines))])
+
+    def test_passages_break_at_headings_and_keep_the_heading_they_are_under(self):
+        first, second = "Alpha rule number one. " * 3, "Beta rule number two. " * 3
+        word = self.word_file([("Heading1", "Alpha"), first.strip(), first.strip(), first.strip(),
+                               ("Heading1", "Beta"), second.strip()])
+        with tempfile.TemporaryDirectory() as temporary:
+            found = self.passages(Path(temporary), "a.docx", word, chunk_size=130)
+        self.assertEqual([locator for locator, _ in found], [
+            'paragraph 1 to paragraph 2 under "Alpha"', 'paragraph 3 (Normal) under "Alpha"',
+            'paragraph 4 (Normal) under "Alpha"', 'paragraph 5 to paragraph 6 under "Beta"'])
+        self.assertTrue(all(len(text) <= 130 for _, text in found))
+
+    def test_a_heading_is_never_left_apart_from_a_long_paragraph(self):
+        long = "The zephyr valve turns clockwise. " * 12
+        with tempfile.TemporaryDirectory() as temporary:
+            found = self.passages(Path(temporary), "a.docx", self.word_file([("Heading1", "Valves"), long.strip()]),
+                                  chunk_size=200)
+        self.assertTrue(found[0][1].startswith("Valves\n\nThe zephyr"))
+        self.assertTrue(all('under "Valves"' in locator for locator, _ in found))
 
     def test_pdf_multipage_text_and_page_locators(self):
         with tempfile.TemporaryDirectory() as temporary:

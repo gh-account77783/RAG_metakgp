@@ -110,19 +110,21 @@ that its artifact bytes have been verified.
 
 Schema 4 adds a derived FTS5 lexical index in the same database. The opt-in
 `retrieval_profile="hybrid"` builds `hybrid-context-v1` indexes with deterministic
-source title/locator context in a separate Chroma path/collection. BM25 and dense
-ranks are fused before a local cross-encoder ranks at most 50 passages. Explicit
+source title/locator context in a separate Chroma path/collection. Markdown and Word
+passages group neighbouring paragraphs under their heading, up to `chunk_size`;
+PDF pages and CSV rows stay separate. BM25 and dense
+scores are blended before a local cross-encoder ranks at most 50 passages. Explicit
 references are collected across selected source versions; another filtered search
 selects relevant passages inside at most the configured number of target documents.
 Evidence retains its original passage and locator instead of an 800-character
 prefix. Exact repeated passages are collapsed and evidence is bounded per source.
 
 `reranker_provider` selects Amazon Bedrock, a local model or `none`, which keeps the
-fused order. The local choice requires an explicitly retained, verified
+blended order. The local choice requires an explicitly retained, verified
 `BAAI/bge-reranker-v2-m3` directory in `reranker_dir`. It performs no automatic model
 download or hosted fallback. The worker loads safetensors locally, verifies the
 retained inventory, uses CPU inference and exits after each call to release weights.
-Calls share a host-local inference lock. Set `retrieval_seed_limit=8` for the initial
+Calls share a host-local inference lock. Set `retrieval_seed_limit=10` for the
 hybrid recipe; existing evidence and context limits still apply. Places left over carry
 the text that follows the best passages, so a list is not cut off where a passage ends. Hybrid references
 use document scope; the legacy chunk-scope setting does not change this algorithm.

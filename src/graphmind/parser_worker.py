@@ -58,8 +58,44 @@ def _extract_txt(path: Path, limits: dict[str, int]) -> dict[str, object]:
     }
 
 
-def _heading_context(heading: str | None) -> str:
-    return f' under "{heading}"' if heading else ""
+def _passages(blocks: list[dict[str, object]], size: int) -> list[dict[str, object]]:
+    """Group neighbouring blocks into passages that can be understood on their own.
+
+    A paragraph alone is often one short line that says little without its
+    neighbours. A passage holds up to ``size`` characters and ends early where a
+    heading follows, once it is half full. A heading always stays with its text.
+    """
+    segments: list[dict[str, object]] = []
+    group: list[dict[str, object]] = []
+    heading = under = None
+
+    def finish() -> None:
+        first, last = group[0], group[-1]
+        locator = first["locator"] if first is last else f"{first['start']} to {last['end']}"
+        if under and not (first is last and first["heading"]):
+            locator = f'{locator} under "{under}"'
+        segments.append({"text": "\n\n".join(str(item["text"]) for item in group), "locator": locator})
+        group.clear()
+
+    for block in blocks:
+        length = sum(len(str(item["text"])) + 2 for item in group)
+        full = length + len(str(block["text"])) > size or (block["heading"] and length > size // 2)
+        if full and not all(item["heading"] for item in group):
+            finish()
+        if block["heading"]:
+            heading = block["text"]
+        if not group:
+            under = heading
+        group.append(block)
+    if group:
+        finish()
+    return segments
+
+
+def _line_block(text: str, start: int, end: int, label: str = "", *, heading: bool = False) -> dict[str, object]:
+    first, last = f"line {start}", f"line {end}"
+    locator = label or (first if start == end else f"lines {start}-{end}")
+    return {"text": text, "locator": locator, "start": first, "end": last, "heading": heading}
 
 
 def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
@@ -67,8 +103,7 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
     if not text.strip():
         raise WorkerFailure("empty_document", "Markdown input contains no text")
     lines = text.splitlines()
-    segments: list[dict[str, object]] = []
-    heading: str | None = None
+    blocks: list[dict[str, object]] = []
     index = 0
     while index < len(lines):
         raw = lines[index]
@@ -79,9 +114,8 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
         heading_match = re.match(r"^(#{1,6})\s+(.+?)\s*#*$", stripped)
         if heading_match:
             heading = heading_match.group(2).strip()
-            segments.append(
-                {"text": heading, "locator": f'heading "{heading}" line {index + 1}'}
-            )
+            blocks.append(_line_block(heading, index + 1, index + 1,
+                                      f'heading "{heading}" line {index + 1}', heading=True))
             index += 1
             continue
         if stripped.startswith(("```", "~~~")):
@@ -95,12 +129,7 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
                     index += 1
                     break
                 index += 1
-            segments.append(
-                {
-                    "text": "\n".join(block),
-                    "locator": f"code block lines {start + 1}-{index}{_heading_context(heading)}",
-                }
-            )
+            blocks.append(_line_block("\n".join(block), start + 1, index, f"code block lines {start + 1}-{index}"))
             continue
         if "|" in raw:
             start = index
@@ -108,12 +137,7 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
             while index < len(lines) and lines[index].strip() and "|" in lines[index]:
                 block.append(lines[index])
                 index += 1
-            segments.append(
-                {
-                    "text": "\n".join(block),
-                    "locator": f"table lines {start + 1}-{index}{_heading_context(heading)}",
-                }
-            )
+            blocks.append(_line_block("\n".join(block), start + 1, index, f"table lines {start + 1}-{index}"))
             continue
         start = index
         block = []
@@ -129,20 +153,14 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
             block.append(candidate)
             index += 1
         if block:
-            end = start + len(block)
-            segments.append(
-                {
-                    "text": "\n".join(block),
-                    "locator": f"lines {start + 1}-{end}{_heading_context(heading)}",
-                    "line_start": start + 1,
-                }
-            )
+            blocks.append(_line_block("\n".join(block), start + 1, start + len(block)))
         else:
             index += 1
+    segments = _passages(blocks, limits["passage_chars"])
     _check_text_limit(segments, limits["max_extracted_chars"])
     return {
         "media_type": "text/markdown",
-        "extractor_fingerprint": "markdown-utf8-structural-v1",
+        "extractor_fingerprint": "markdown-utf8-passages-v2",
         "segments": segments,
         "warnings": ["raw_html_is_untrusted_text", "external_links_are_not_fetched"],
     }
@@ -279,7 +297,7 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
     body = root.find(f".//{_WORD_NS}body")
     if body is None:
         raise WorkerFailure("document_parse_error", "DOCX document body is missing")
-    segments: list[dict[str, object]] = []
+    blocks: list[dict[str, object]] = []
     paragraph_number = 0
     table_number = 0
     for child in body:
@@ -290,9 +308,9 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
                 style = child.find(f"./{_WORD_NS}pPr/{_WORD_NS}pStyle")
                 style_name = style.get(_WORD_NS + "val") if style is not None else None
                 suffix = f" ({style_name})" if style_name else ""
-                segments.append(
-                    {"text": text, "locator": f"paragraph {paragraph_number}{suffix}"}
-                )
+                place = f"paragraph {paragraph_number}"
+                blocks.append({"text": text, "locator": place + suffix, "start": place, "end": place,
+                               "heading": bool(re.match(r"(?i)(heading|title)", style_name or ""))})
         elif child.tag == _WORD_NS + "tbl":
             table_number += 1
             for row_number, row in enumerate(child.findall(f"./{_WORD_NS}tr"), start=1):
@@ -302,21 +320,16 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
                         f"column {number}: {value}"
                         for number, value in enumerate(cells, start=1)
                     )
-                    segments.append(
-                        {
-                            "text": rendered,
-                            "locator": (
-                                f"table {table_number} row {row_number} "
-                                f"columns 1-{len(cells)}"
-                            ),
-                        }
-                    )
-        _check_text_limit(segments, limits["max_extracted_chars"])
+                    place = f"table {table_number} row {row_number}"
+                    blocks.append({"text": rendered, "locator": f"{place} columns 1-{len(cells)}",
+                                   "start": place, "end": place, "heading": False})
+        _check_text_limit(blocks, limits["max_extracted_chars"])
+    segments = _passages(blocks, limits["passage_chars"])
     if not segments:
         raise WorkerFailure("empty_document", "DOCX contains no extractable text")
     return {
         "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "extractor_fingerprint": "docx-openxml-bounded-v1",
+        "extractor_fingerprint": "docx-openxml-passages-v2",
         "segments": segments,
         "warnings": ["embedded_objects_and_external_relationships_are_not_processed"],
     }

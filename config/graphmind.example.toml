@@ -42,7 +42,7 @@ chroma_host = "127.0.0.1"
 chroma_port = 18001
 answer_max_output_tokens = 1500
 answer_check = true # Judge every sentence against the passages it cites.
-retrieval_seed_limit = 8
+retrieval_seed_limit = 10
 retrieval_profile = "legacy"
 enabled_engines = ["graphmind"]
 # Add "tree_navigation" for text-bearing PDFs, or select it alone for vectorless use.
