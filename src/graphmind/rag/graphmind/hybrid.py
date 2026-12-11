@@ -16,6 +16,7 @@ from ..components.index_contracts import IndexInventory, IndexRecipe, IndexStatu
 from ..components.indexes import IndexRepository
 from ..components.ranking import KEYWORD_SHARE, blend_by_score
 from ..components.vector_store import VectorStore
+from .connections import ConnectionSearch
 from .lexical import LexicalIndex
 from .reference_graph import GraphStore
 
@@ -34,6 +35,7 @@ class HybridGraphMind:
         # Each reranker scores on its own scale, so it may set its own cut-off.
         min_relevance = getattr(reranker, "min_relevance", min_relevance)
         self.lexical = LexicalIndex(indexes)
+        self.connections: ConnectionSearch | None = None
         self.max_evidence, self.max_question_chars = max_evidence, max_question_chars
         self.min_relevance = min_relevance
         self.seed_limit, self.graph_limit, self.graph_scope = seed_limit, graph_limit, "document"
@@ -44,7 +46,7 @@ class HybridGraphMind:
                 "reranker": (self.reranker.identity() if hasattr(self.reranker, "identity")
                              else {"implementation": type(self.reranker).__name__}),
                 "candidate_limit": 50, "keyword_share": KEYWORD_SHARE, "min_relevance": self.min_relevance,
-                "reference_hops": 1, "per_source_evidence_share": 0.5,
+                "reference_hops": 1, "connections": self.connections is not None, "per_source_evidence_share": 0.5,
                 "query_recipe": "plain-question-continued-passages-v8"}
 
     @staticmethod
@@ -97,6 +99,10 @@ class HybridGraphMind:
             body = body[len(heading[1]) + 1:]
         return item["version"].version_id, re.sub(r"\s+", " ", body.casefold())
 
+    @staticmethod
+    def _unit_id(index_id: str, chunk_id: str) -> str:
+        return hashlib.sha256(f"{index_id}\0{chunk_id}".encode()).hexdigest()
+
     def recipe(self) -> IndexRecipe:
         return IndexRecipe.create("graphmind", REVISION,
             {"embedding": self.vector.embedding_fingerprint, "context": "title-locator-heading-next-v1"})
@@ -126,7 +132,7 @@ class HybridGraphMind:
                     following = chunks[position + 1]
                     body += "\n" + following.text
                     locator += "; " + following.locator
-                unit_id = hashlib.sha256(f"{index_id}\0{chunk.chunk_id}".encode()).hexdigest()
+                unit_id = self._unit_id(index_id, chunk.chunk_id)
                 passages.append({"unit_id": unit_id, "origin_chunk_id": chunk.chunk_id,
                                  "locator": locator, "text": body})
                 context = f"Source: {snapshot.document.display_name}\nLocation: {locator}\n\n{body}"
@@ -161,8 +167,11 @@ class HybridGraphMind:
                     or self.graph.chunk_ids_for_version(self.installation_id, index.source_version_id)
                        != {item["origin_chunk_id"] for item in payload}):
                 raise ManifestUnavailableError("Derived GraphMind inventories differ")
+        if self.connections is not None and not self.connections.facts.consistent(
+                {index.source_version_id for index in heads}):
+            raise ManifestUnavailableError("The stores hold different facts")
 
-    def _pool(self, query: str, heads: dict, cache: dict, *, references=False) -> list[dict]:
+    def _pool(self, query: str, heads: dict, cache: dict, *, references=False, connected=False) -> list[dict]:
         identifiers = set(heads)
         def source_title(index):
             version = self.indexes.metadata.version(index.source_version_id)
@@ -175,29 +184,55 @@ class HybridGraphMind:
         titles = {key: source_title(index) for key, index in heads.items()} if references else {}
         search_query = query + ("\nReferenced documents: " + "; ".join(titles.values()) if references else "")
         lexical = self.lexical.search(search_query, index_ids=identifiers, limit=50)
-        dense = [item for item in self.vector.search(self.installation_id, search_query, 50, active_version_ids=identifiers)
+        versions = {index.source_version_id: key for key, index in heads.items()}
+        use_facts = connected and self.connections is not None and self.connections.facts.any(set(versions))
+        # The question is turned into a vector once, for both passages and facts.
+        shared = {"query_vector": self.vector.embedding.embed(search_query)} if use_facts else {}
+        dense = [item for item in self.vector.search(self.installation_id, search_query, 50,
+                                                     active_version_ids=identifiers, **shared)
                  if item.score >= self.min_vector_score]
         fused = blend_by_score(dense, lexical, limit=50)
-        owners = self.lexical.owners(fused, index_ids=identifiers)
-        if set(fused) - set(owners):
-            raise ManifestUnavailableError("Retrieval cache and dense inventory differ")
-        records = []
-        for identifier in fused:
-            owner = owners[identifier]
-            if owner not in cache:
-                index = heads[owner]
-                payload = json.loads(self.artifacts.read(index)["passages.json"])
-                inventory = IndexInventory.from_unit_ids([item["unit_id"] for item in payload])
-                if inventory != index.inventory:
-                    raise ManifestUnavailableError("Passage inventory differs from the derived index")
-                document, version = self.sources.active(
-                    self.indexes.metadata.version(index.source_version_id).document_id, index.source_version_id)
-                cache[owner] = {item["unit_id"]: {**item, "document": document, "version": version,
-                                               "title": titles.get(owner) or source_title(index)}
-                                for item in payload}
-            if identifier not in cache[owner]:
-                raise ManifestUnavailableError("Retrieved passage is outside its authenticated inventory")
-            records.append(dict(cache[owner][identifier]))
+
+        def load(wanted: list[str]) -> list[dict]:
+            owners = self.lexical.owners(wanted, index_ids=identifiers)
+            if set(wanted) - set(owners):
+                raise ManifestUnavailableError("Retrieval cache and dense inventory differ")
+            loaded = []
+            for identifier in wanted:
+                owner = owners[identifier]
+                if owner not in cache:
+                    index = heads[owner]
+                    payload = json.loads(self.artifacts.read(index)["passages.json"])
+                    inventory = IndexInventory.from_unit_ids([item["unit_id"] for item in payload])
+                    if inventory != index.inventory:
+                        raise ManifestUnavailableError("Passage inventory differs from the derived index")
+                    document, version = self.sources.active(
+                        self.indexes.metadata.version(index.source_version_id).document_id, index.source_version_id)
+                    cache[owner] = {item["unit_id"]: {**item, "document": document, "version": version,
+                                                   "title": titles.get(owner) or source_title(index)}
+                                    for item in payload}
+                if identifier not in cache[owner]:
+                    raise ManifestUnavailableError("Retrieved passage is outside its authenticated inventory")
+                loaded.append(dict(cache[owner][identifier]))
+            return loaded
+
+        records = load(fused)
+        known = ""
+        if use_facts:
+            scores = {item.chunk_id: item.score for item in dense}
+            found = self.connections.find(query, shared["query_vector"], set(versions), {
+                item["origin_chunk_id"]: scores[item["unit_id"]] for item in records if item["unit_id"] in scores})
+            if found is not None:
+                known = "\nKnown facts: " + "; ".join(found.facts)
+                present = {item["origin_chunk_id"] for item in records}
+                chunks = self.indexes.metadata.active_chunks([item for item in found.passages if item not in present])
+                extra = {self._unit_id(versions[chunk.version_id], chunk_id): chunk_id
+                         for chunk_id, (chunk, _) in chunks.items() if chunk.version_id in versions}
+                # They take the last places, so the reranker still sees fifty at most.
+                records = records[:50 - len(extra)] + [
+                    {**item, "connections": found.chains.get(extra[item["unit_id"]], ()), "connected": True}
+                    for item in load([key for key, chunk_id in sorted(
+                        extra.items(), key=lambda pair: found.passages.index(pair[1]))])]
         if records:
             self.sources.assert_current(item["version"].version_id for item in records)
             passages = [f'{item["title"]}\n{item["document"].display_name}\n{item["locator"]}\n{item["text"]}'
@@ -207,7 +242,7 @@ class HybridGraphMind:
                     (query + "\nReferenced document: " + item["title"], passage)
                     for item, passage in zip(records, passages, strict=True)])
             else:
-                scores = self.reranker.score(query, passages)
+                scores = self.reranker.score(query + known, passages)
             if len(scores) != len(records) or any(not math.isfinite(float(value)) for value in scores):
                 raise ManifestUnavailableError("Reranker returned an invalid inventory")
             for item, score in zip(records, scores, strict=True):
@@ -246,7 +281,7 @@ class HybridGraphMind:
                 raise ManifestUnavailableError("GraphMind hybrid indexes have not been built")
             return []
         cache = {}
-        seeds = [item for item in self._pool(query, heads, cache) if item["score"] >= self.min_relevance]
+        seeds = [item for item in self._pool(query, heads, cache, connected=True) if item["score"] >= self.min_relevance]
         chosen = self._diverse(seeds, limit=self.seed_limit, key=self._passage_key)
         if not chosen:
             return []
@@ -264,8 +299,10 @@ class HybridGraphMind:
         evidence = [
             Evidence(item["unit_id"], item["document"].document_id, item["version"].version_id,
                      item["document"].display_name, item["locator"], item["text"],
-                     "graph" if item["unit_id"] in linked_ids else "hybrid", item["score"], item["title"])
+                     "graph" if item["unit_id"] in linked_ids else "connections" if item.get("connected") else "hybrid",
+                     item["score"], item["title"], connections=tuple(item.get("connections", ())))
             for item in self._continued(
                 self._diverse(merged, limit=self.max_evidence, key=self._passage_key), cache)]
-        self.sources.assert_current(item.version_id for item in evidence)
+        self.sources.assert_current({version for item in evidence for version in (
+            item.version_id, *(step["version_id"] for step in item.connections))})
         return evidence

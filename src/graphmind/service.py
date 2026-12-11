@@ -24,6 +24,7 @@ from .rag.components.local_inference import LocalCrossEncoder, LocalInference
 from .rag.components.router import EngineRouter
 from .rag.tree_navigation.engine import TreeNavigation
 from .rag.tree_navigation.pageindex_adapter import PageIndexAdapter
+from .rag.graphmind.connections import ConnectionSearch
 from .rag.graphmind.facts import FactGraph, FactModel, ModelFacts
 from .rag.graphmind.hybrid import HybridGraphMind
 from .parsing import IsolatedExtractor
@@ -228,6 +229,8 @@ class GraphMindApplication:
             settings, self.inference.lock_path if self.use_model_admission else None)
         if self.use_model_admission and isinstance(selected_provider, OllamaProvider):
             selected_provider.inference_lock = self.inference.lock_path
+        if self.hybrid is not None and settings.graph_search:
+            self.hybrid.connections = ConnectionSearch(self.facts, getattr(selected_provider, "choose_facts", None))
         self.tree = None
         if "tree_navigation" in settings.enabled_engines:
             self.tree = TreeNavigation(self.indexes, self.sources, self.artifacts,

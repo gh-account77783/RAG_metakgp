@@ -156,6 +156,15 @@ class Sentence(Model):
     support: Literal["supported", "unsupported", "unchecked"]
 
 
+class Connection(BaseModel):
+    subject: str
+    relation: str
+    object: str
+    document_id: str
+    version_id: str
+    display_name: str
+
+
 class Citation(BaseModel):
     citation_id: str
     document_id: str
@@ -163,6 +172,8 @@ class Citation(BaseModel):
     display_name: str
     locator: str
     excerpt: str
+    connections: list[Connection] = Field(
+        [], description="For a source only the connections between facts found: the facts that led to it.")
 
 
 class Answer(BaseModel):

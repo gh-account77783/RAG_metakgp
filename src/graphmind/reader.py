@@ -113,6 +113,9 @@ class ReaderService:
         if "version_id" in result:
             versions.add(result["version_id"])
         versions.update(item["version_id"] for item in result.get("documents", []))
+        # A source found through other files' facts shows those facts too.
+        versions.update(step["version_id"] for item in (*result.get("results", []), *result.get("citations", []))
+                        for step in item.get("connections", []))
         self.sources.assert_current(versions)
         self.sources.assert_readable(versions, access.readable)
 

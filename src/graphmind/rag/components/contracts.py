@@ -107,6 +107,8 @@ class Evidence:
     source_title: str = ""
     page_number: int | None = None
     image_base64: str = field(default="", repr=False, compare=False)
+    # The facts that led here, for a passage only the connections between facts found.
+    connections: tuple[dict[str, str], ...] = field(default=(), compare=False)
 
     def as_dict(self) -> dict[str, Any]:
         """Reader-safe metadata; image bytes remain inside the generation boundary."""
@@ -114,7 +116,8 @@ class Evidence:
                 "version_id": self.version_id, "display_name": self.display_name,
                 "locator": self.locator, "excerpt": self.excerpt, "via": self.via, "score": self.score,
                 **({"source_title": self.source_title} if self.source_title else {}),
-                **({"page_number": self.page_number} if self.page_number is not None else {})}
+                **({"page_number": self.page_number} if self.page_number is not None else {}),
+                **({"connections": [dict(item) for item in self.connections]} if self.connections else {})}
 
 
 class Support(StrEnum):
