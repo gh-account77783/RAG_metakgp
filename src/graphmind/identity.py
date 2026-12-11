@@ -626,6 +626,7 @@ class KeycloakAdminClient:
             "email_verified": user.get("emailVerified") is True,
             "enabled": user.get("enabled") is True,
             "status": status,
+            "role": "admin" if attributes.get("graphmind_role") == ["admin"] else "reader",
             "created_at_ms": user.get("createdTimestamp"),
         }
 

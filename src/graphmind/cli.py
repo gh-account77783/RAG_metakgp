@@ -20,7 +20,7 @@ from .errors import ConfigurationError, GraphMindError, JobNotFoundError
 from .evaluation import EvaluationRunner, FrozenEvaluationDataset
 from .providers import ExtractiveProvider
 from .host_admin import complete_submission, folder_sources, import_sources, index_status, selected_engines, wizard
-from .overview import check_models
+from .overview import check_models, remember_people
 from .service import GraphMindApplication, build_embedding
 from .rag.components.vector_store import MemoryVectorStore
 from .rag.graphmind.reference_graph import MemoryGraphStore
@@ -52,6 +52,16 @@ def _run_worker(executor, poll_seconds):
     finally:
         for signum, handler in previous.items():
             signal.signal(signum, handler)
+
+
+def _remember_people(settings: Settings, client) -> None:
+    """Bring the Admin page up to date. What was asked for is already done, so a failure here is only reported."""
+    async def everyone():
+        return await client.list_accounts(), await client.list_apps()
+    try:
+        remember_people(settings, *asyncio.run(everyone()))
+    except (GraphMindError, OSError) as exc:
+        print(f"The Admin page still shows the earlier list ({type(exc).__name__}).", file=sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -273,6 +283,7 @@ def main(argv: list[str] | None = None) -> None:
                 else:
                     output = asyncio.run(client.set_state(args.reference, args.action))
             print(json.dumps(output, indent=2, ensure_ascii=False))
+            _remember_people(settings, client)
             return
         if args.command == "apps":
             from .identity import KeycloakAdminClient
@@ -287,6 +298,7 @@ def main(argv: list[str] | None = None) -> None:
                 output = asyncio.run(client.create_app(args.name) if args.action == "create"
                                      else client.set_app_state(args.name, args.action))
             print(json.dumps(output, indent=2))
+            _remember_people(settings, client)
             return
         if args.command == "serve":
             if args.port not in range(1, 65_536):

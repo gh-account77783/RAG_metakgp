@@ -41,6 +41,7 @@ from .identity import (
 )
 from .library import DocumentLibrary
 from .metrics import Metrics
+from .overview import overview
 from .reader import ReaderService
 from .shared_state import RateLimit
 from .web.assets import CSS, JAVASCRIPT, NOTICES
@@ -81,6 +82,7 @@ class GraphMindTokenVerifier(TokenVerifier):
 
 _ROUTES = {"/", "/login", "/signup", "/auth/callback", "/auth/refresh", "/logout",
            "/api/ask", "/api/search", "/api/catalog", "/api/documents", "/api/documents/delete", "/api/upload",
+           "/api/admin",
            "/health/live", "/health/ready", "/mcp",
            "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
            "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/openapi.json"}
@@ -193,12 +195,13 @@ def _login_page(settings: Settings) -> str:
 </main></body></html>"""
 
 
-def _chat_page(email: str) -> str:
+def _chat_page(email: str, *, admin: bool = False) -> str:
     safe_email = html.escape(email, quote=True)
+    role = ' data-admin="yes"' if admin else ""  # Only decides what the page offers; the server decides what it gets.
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>GraphMind</title>
 <link rel="stylesheet" href="{CSS_URL}"></head><body>
-<div id="graphmind-root" data-email="{safe_email}"></div><noscript>Enable JavaScript to use the GraphMind reader.</noscript>
+<div id="graphmind-root" data-email="{safe_email}"{role}></div><noscript>Enable JavaScript to use the GraphMind reader.</noscript>
 <script src="{JAVASCRIPT_URL}" defer></script><footer><a href="/assets/notices.txt">Software notices</a></footer></body></html>"""
 
 
@@ -688,7 +691,8 @@ def create_product_server(
             return _error(503, "identity_unavailable", "Identity service is unavailable")
         if authenticated is None and request.cookies.get(REFRESH_COOKIE):
             return _resume_page(request, settings)
-        body = _login_page(settings) if authenticated is None else _chat_page(authenticated[1].email)
+        body = _login_page(settings) if authenticated is None else _chat_page(
+            authenticated[1].email, admin=access(authenticated[1]).readable is None)
         return _security_headers(HTMLResponse(body))
 
     async def browser_operation(request: Request, operation, *, json_body: bool = True) -> Response:
@@ -762,6 +766,14 @@ def create_product_server(
         async def run(payload, allowed):
             groups = await reader_work(library.by_collection, allowed)
             return {"can_upload": allowed.writable is None, "collections": groups}
+        return await browser_operation(request, run)
+
+    @server.custom_route("/api/admin", methods=["POST"])
+    async def browser_overview(request: Request) -> Response:
+        async def run(payload, allowed):
+            if allowed.readable is not None:
+                raise AuthorizationDeniedError("Only an administrator can see this")
+            return await reader_work(lambda: overview(application, library.documents(allowed)))
         return await browser_operation(request, run)
 
     @server.custom_route("/api/upload", methods=["POST"])
