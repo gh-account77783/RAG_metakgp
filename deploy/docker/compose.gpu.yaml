@@ -1,6 +1,8 @@
 # Lets models on this computer use its NVIDIA graphics card. Needs NVIDIA's Container Toolkit.
 services:
   ollama:
+    # Fits more of the model on the card.
+    environment: {OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: q8_0}
     deploy:
       resources:
         reservations:
