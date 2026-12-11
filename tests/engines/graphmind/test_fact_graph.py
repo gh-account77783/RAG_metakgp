@@ -109,6 +109,23 @@ class BuildingTests(FactCase):
         self.assertEqual(record, graph)
         self.assertTrue(app.audit_manifest().available)
 
+    def test_an_upload_waits_for_one_passage_at_most(self):
+        app = self.start()
+        self.upload(app, "people.txt", "\n\n".join(f"{PEOPLE} Note {n}. " + "filler words " * 12 for n in range(6)))
+        app.jobs.run_once()
+        read = self.model.facts
+
+        def slow(chunk, title):
+            if len(self.model.calls) == 1:
+                self.upload(app, "teams.txt", TEAMS)
+            return read(chunk, title)
+        with patch.object(self.model, "facts", slow):
+            app.jobs.run_once()
+        self.assertEqual(len(self.model.calls), 2)  # It had started the second when the upload came.
+        self.assertEqual(app.jobs.run_once().operation, "import_document")
+        self.drain(app)
+        self.assertEqual(app.facts.progress()["pending"], 0)
+
     def test_on_one_computer_questions_go_first(self):
         order = []
 
@@ -144,7 +161,10 @@ class BuildingTests(FactCase):
         provider = app.facts.model.provider
         self.assertEqual((provider.mode, provider.model, provider.inference_lock),
                          ("local", "qwen3:4b", app.inference.lock_path))
-        self.assertTrue(provider.inference_wait and app.answers.provider.inference_wait)
+        for model in (provider, app.answers.provider):
+            self.assertTrue(model.inference_wait)
+            self.assertEqual(model.keep_alive, "30s")
+        self.assertLess(provider.local_context_tokens, app.answers.provider.local_context_tokens)
         self.assertIsNotNone(app.answers.question_lock)
         with self.assertRaises(ConfigurationError):
             replace(local, answer_provider="openai", openai_base_url="https://models.example.test/v1").validate()

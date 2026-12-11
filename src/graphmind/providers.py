@@ -509,6 +509,7 @@ class OllamaProvider(GroundedProvider):
         self.call_count = 0
         self.inference_lock = inference_lock
         self.inference_wait = 0.0  # Seconds to let another local model finish first.
+        self.keep_alive = "0"  # How long a local model stays in memory after a request.
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -525,7 +526,7 @@ class OllamaProvider(GroundedProvider):
             if not acquired:
                 raise QueryCapacityError("Another local inference operation is running; retry")
             if lock is not None:
-                body = {**body, "keep_alive": "0"}
+                body = {**body, "keep_alive": self.keep_alive}
             return self._request_unlocked(body)
 
     def _request_unlocked(self, body: dict[str, Any]) -> dict[str, Any]:

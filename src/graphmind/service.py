@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from .access import SHARED_OWNER
@@ -41,7 +42,18 @@ from .rag.graphmind.reference_graph import GraphStore, Neo4jGraphStore
 
 # Models on this computer run one at a time, so each waits this many seconds for the others.
 LOCAL_MODEL_WAIT = 120.0
+# A question uses one model several times in a row, and loading it each time takes longer than the answer.
+LOCAL_KEEP_ALIVE = "30s"
+FACT_CONTEXT_TOKENS = 4096  # Enough for one passage, and a small context is faster.
 QUESTION_LOCK = ".question.lock"
+
+
+def share_computer(model: Any, settings: Settings) -> Any:
+    """Set a local model to take turns with the others."""
+    model.inference_wait = LOCAL_MODEL_WAIT
+    if settings.reranker_provider != "local":  # That one needs all the memory.
+        model.keep_alive = LOCAL_KEEP_ALIVE
+    return model
 
 
 def bedrock_client(settings: Settings) -> BedrockClient:
@@ -120,8 +132,8 @@ def build_answer_provider(settings: Settings, inference_lock: Path | None) -> An
 def build_fact_model(settings: Settings, inference_lock: Path | None = None) -> FactModel | None:
     """Reading facts has its own key and request limit, so that it never slows a question down."""
     if settings.facts_provider == "ollama":
-        provider = build_answer_provider(settings, inference_lock)
-        provider.inference_wait = LOCAL_MODEL_WAIT
+        provider = share_computer(build_answer_provider(settings, inference_lock), settings)
+        provider.local_context_tokens = FACT_CONTEXT_TOKENS
 
         def take_turn() -> None:
             with exclusive_file_lock(settings.data_dir / QUESTION_LOCK, wait=LOCAL_MODEL_WAIT):
@@ -186,7 +198,7 @@ class GraphMindApplication:
         if (self.use_model_admission and isinstance(self.embedding, OllamaEmbedding)
                 and urlparse(settings.embedding_base_url).hostname in {"127.0.0.1", "localhost", "::1"}):
             self.embedding.inference_lock = self.inference.lock_path
-            self.embedding.inference_wait = LOCAL_MODEL_WAIT
+            share_computer(self.embedding, settings)
         self.extractor = extractor or IsolatedExtractor(settings)
         self.extractor.cleanup_abandoned()
         self.vector = vector or build_vector_store(settings, self.embedding)
@@ -254,7 +266,7 @@ class GraphMindApplication:
             settings, self.inference.lock_path if self.use_model_admission else None)
         if self.use_model_admission and isinstance(selected_provider, OllamaProvider):
             selected_provider.inference_lock = self.inference.lock_path
-            selected_provider.inference_wait = LOCAL_MODEL_WAIT
+            share_computer(selected_provider, settings)
         if self.hybrid is not None and settings.graph_search:
             chooser = selected_provider
             if getattr(chooser, "max_retries", 0) > 1:  # The answer should not wait long for an optional step.

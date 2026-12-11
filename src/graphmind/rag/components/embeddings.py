@@ -117,6 +117,7 @@ class OllamaEmbedding:
         self._identity_lock = threading.RLock()
         self.inference_lock = None
         self.inference_wait = 0.0  # Seconds to let another local model finish first.
+        self.keep_alive = "0"  # How long a local model stays in memory after a request.
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -243,7 +244,7 @@ class OllamaEmbedding:
                         raise QueryCapacityError("Another local inference operation is running; retry")
                     body = {"model": self.model, "input": batch, "truncate": True}
                     if self.inference_lock is not None:
-                        body["keep_alive"] = "0"
+                        body["keep_alive"] = self.keep_alive
                     payload = self.transport.request_json("POST", f"{self.base_url}/api/embed",
                         headers=self._headers(), payload=body, timeout=self.timeout)
             except HttpStatusError as exc:

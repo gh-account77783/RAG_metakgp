@@ -255,6 +255,8 @@ class FactGraph:
         facts: list[Fact] = []
         status: dict[str, str] = {}
         for row in rows:
+            if status and self._upload_waiting():
+                break
             chunk, title = self.metadata._chunk(row), str(row["display_name"])
             status[chunk.chunk_id] = "done"
             try:
@@ -268,6 +270,11 @@ class FactGraph:
                 facts.append(Fact(hashlib.sha256(identity.encode()).hexdigest(), chunk.version_id, chunk.document_id,
                                   chunk.chunk_id, subject, relation, target))
         self._save(job, facts, status)
+
+    def _upload_waiting(self) -> bool:
+        with self.metadata.connection() as connection:
+            return connection.execute("SELECT 1 FROM jobs WHERE status='queued' AND operation<>? LIMIT 1",
+                                      (BUILD,)).fetchone() is not None
 
     def _save(self, job: Job, facts: list[Fact], status: dict[str, str]) -> None:
         chunks = list(status)
