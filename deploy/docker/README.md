@@ -202,6 +202,12 @@ deleting there, with uploading and deleting refused to an ordinary person; remem
 answers and their clearing; request limits; answering with Redis stopped; and
 charts and figures unreachable without a password or from outside.
 
+11 December 2026, the same laptop, with `qwen3:4b` on its 6 GB graphics card: a
+fresh install; an app in its own container uploading every file type, asking,
+replacing and deleting, while a second app was kept out; facts read by the same
+model, with questions going first; and the Admin page. The `custom` choice was
+tried only with Ollama's own OpenAI-style address.
+
 ## Earlier bounded smoke - 26 October 2026
 
 The first bounded runtime smoke passed on Ubuntu 24.04.4 x86-64 (4 vCPU,
