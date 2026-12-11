@@ -12,6 +12,7 @@ const REASONS: Record<string, string> = {
   parser_timeout: "It took too long to read.",
 };
 
+export const reason = (code: string | null) => REASONS[code ?? ""] ?? "It could not be processed.";
 const title = (collection: LibraryCollection) => collection.shared ? "Shared documents"
   : `${collection.name} (app collection ${collection.collection_id.slice(0, 8)})`;
 
@@ -19,7 +20,7 @@ function Row({document, onDelete}: {document: LibraryDocument; onDelete?: () => 
   return <tr><td>{document.name}</td>
     <td><span className={`badge ${document.status}`}>{
       {processing: "Processing…", ready: "Ready", failed: "Failed"}[document.status]}</span>
-      {document.status === "failed" && <small>{REASONS[document.error_code ?? ""] ?? "It could not be processed."}</small>}</td>
+      {document.status === "failed" && <small>{reason(document.error_code)}</small>}</td>
     <td>{new Date(document.created_at).toLocaleDateString()}</td>
     {onDelete && <td><button type="button" className="secondary small" aria-label={`Delete ${document.name}`}
       onClick={onDelete}>Delete</button></td>}</tr>;

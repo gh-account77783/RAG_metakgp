@@ -10,15 +10,15 @@
     "frontend/src/answer.ts": "ae943189140a04eec1b4f3923015827dfe33ec9fad54cc6e73e6c3a02fac5b17",
     "frontend/src/api.ts": "d0677b85c6dc6f2f53dd4ae2a058933bc6e1d7146b1796ac9f7112898cdc6401",
     "frontend/src/components.tsx": "f99fc977e5b7fea6e90e6e4fa343baad7da6562fe0120f7014e844f038d30648",
-    "frontend/src/documents.tsx": "66fb3808a392d6e6a27fcf4d21b94097a7c23af05068ae7809600a1b9c83dc3c",
-    "frontend/src/main.tsx": "f0068643b3fec8ebb9d9d26340b44ae05c313ce0684ebeb0ea59d44c268ca376",
-    "frontend/src/types.ts": "25ec900b3d0a1e55224e1ee6d1f3801dfcea23f8d2cc2dc01767d46a10a1fa37",
-    "frontend/src/style.css": "9bdc4cd31a6c1f57453198a57a851832f768429c868de4dc7ac1606ffddef4f1",
+    "frontend/src/documents.tsx": "9149dcc31ffc6eb85ece13aa8fba07534f2dffa0845299f9a617a0bbb19d0db9",
+    "frontend/src/main.tsx": "de9ffed0606a334a6536b327ca0b250d95b6adb5c850afe399e579d8134541a7",
+    "frontend/src/types.ts": "d194199684a5bc5dc7fc176ca5d0f5c40e244c408bf94dea43d3beccdd4044d9",
+    "frontend/src/style.css": "eec1f772e783881ddcdc745de71716148d20927c0aae3b4489113873baa3f508",
     "frontend/src/assets.d.ts": "35d26ea66c86da9701e4f4b467913481ffeae910761cea34c775c5dacb7f8eaa"
   },
   "assets": {
-    "graphmind.js": "315862daea1c8d2393f7acc6432cf05c861c652688b114076b7e511560cf8fb3",
-    "graphmind.css": "016622c72ad9700ab5bfba158cfb03afe80071142863b0b5a3daed27f1a37e71",
+    "graphmind.js": "2885d77e0902a1a93fcd1721ee3822465c58b29fdf881881aad4db896b4eb8cb",
+    "graphmind.css": "6104252bf4edef09a15b75aca1d84f997b6309bbc17c308ca9f431361f778ce0",
     "THIRD_PARTY_NOTICES.txt": "5d624f66f40dab3105be29e8de068bafcd3503c387dfdc25ad903f749f27788b"
   },
   "packages": [

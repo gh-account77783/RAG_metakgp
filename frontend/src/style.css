@@ -80,6 +80,8 @@ label+.documents{margin-top:2rem}
 .upload label:not(.button){font-size:.85rem}
 .upload.dragging{border-color:var(--brand);background:var(--brand-soft)}
 .collection{margin-top:2rem}
+.hint{margin:.6rem 0 0;font-size:.85rem;color:var(--soft)}
+code{background:#e9eef0;border-radius:5px;padding:.05rem .35rem;font-size:.9em}
 .table-scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
 table{border-collapse:collapse;width:100%;font-size:.92rem}
 th{text-align:left;font-size:.78rem;color:var(--soft);font-weight:600}

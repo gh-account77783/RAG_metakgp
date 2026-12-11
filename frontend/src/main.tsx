@@ -1,6 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { ApiClient, ApiError, isAuthenticationLoss } from "./api";
+import { AdminPage } from "./admin";
 import { DocumentsPage } from "./documents";
 import { AnswerPanel, DocumentPicker, EnginePicker, SourcePanel } from "./components";
 import type { Preview } from "./components";
@@ -153,8 +154,10 @@ function AskPage({active, signedOut, onSignedOut}: {active: boolean; signedOut: 
     </main><SourcePanel preview={preview} loading={sourceBusy} onClose={clearSource} onDownload={() => void download()} /></div>;
 }
 
-function App({email}: {email: string}) {
-  const [page, setPage] = React.useState<"ask" | "documents">("ask");
+type Page = "ask" | "documents" | "admin";
+
+function App({email, admin}: {email: string; admin: boolean}) {
+  const [page, setPage] = React.useState<Page>("ask");
   const [session, setSession] = React.useState<"open" | "closing" | "ended">("open");
   const [problem, setProblem] = React.useState("");
 
@@ -166,22 +169,24 @@ function App({email}: {email: string}) {
       setProblem("Sign-out could not be confirmed. Please retry. " + message(error));
     }
   }
-  const tab = (id: "ask" | "documents", text: string) => <button type="button" className="tab"
+  const onError = (error: unknown) => { if (isAuthenticationLoss(error)) setSession("ended"); };
+  const tab = (id: Page, text: string) => <button type="button" className="tab"
     aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>{text}</button>;
   return <div className="reader-shell"><header className="reader-header"><a className="brand" href="/">GraphMind</a>
-    <nav className="tabs" aria-label="Pages">{tab("ask", "Ask")}{tab("documents", "Documents")}</nav>
+    <nav className="tabs" aria-label="Pages">{tab("ask", "Ask")}{tab("documents", "Documents")}
+      {admin && tab("admin", "Admin")}</nav>
     <div className="identity"><span>{email}</span>
     <button type="button" className="secondary small" onClick={() => void logout()}>Sign out</button></div></header>
     {problem && <p className="notice failed" role="alert">{problem}</p>}
     {session === "ended" && <p className="notice">You are signed out. <a href="/login">Sign in again</a></p>}
     <AskPage active={page === "ask"} signedOut={session !== "open"} onSignedOut={() => setSession("ended")} />
-    {page === "documents" && session === "open" && <DocumentsPage api={api} message={message}
-      onError={error => { if (isAuthenticationLoss(error)) setSession("ended"); }} />}
+    {page === "documents" && session === "open" && <DocumentsPage api={api} message={message} onError={onError} />}
+    {page === "admin" && session === "open" && <AdminPage api={api} message={message} onError={onError} />}
   </div>;
 }
 
 const mount = document.getElementById("graphmind-root");
-if (mount) createRoot(mount).render(<App email={mount.dataset.email ?? ""} />);
+if (mount) createRoot(mount).render(<App email={mount.dataset.email ?? ""} admin={mount.dataset.admin === "yes"} />);
 const resume = document.getElementById("resume");
 if (resume) void api.refresh().then(() => {
   const target = new URL(resume.dataset.returnTo ?? "/", location.origin);

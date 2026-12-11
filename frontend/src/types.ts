@@ -51,3 +51,16 @@ export interface LibraryCollection {
   documents: LibraryDocument[];
 }
 export interface Library { can_upload: boolean; collections: LibraryCollection[] }
+/** What the Admin page shows. */
+export interface Overview {
+  services: {name: string; works: boolean}[];
+  models: {use: string; model: string; where: string}[];
+  files: Record<LibraryDocument["status"], number>;
+  failures: {name: string; error_code: string | null}[];
+  facts: {on: boolean; facts: number; pending: number; done: number; failed: number} | null;
+  people: {
+    as_of: string;
+    accounts: {email: string; role: "admin" | "reader"; active: boolean}[];
+    apps: {name: string; active: boolean}[];
+  } | null;
+}
