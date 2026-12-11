@@ -107,7 +107,7 @@ def known_people(settings: Settings) -> dict[str, Any] | None:
 def overview(app: Any, documents: list[dict[str, Any]]) -> dict[str, Any]:
     """Everything on the Admin page. The caller must already be known to be an administrator."""
     services = [*app._storage_readiness(), app.answers.provider.readiness()]
-    works = {item.name: item.available for item in services}
+    works = {item.name: item.available for item in services if item.detail != "off"}
     if app.redis is not None:
         try:
             works["redis"] = bool(app.redis.ping())

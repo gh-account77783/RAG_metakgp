@@ -26,6 +26,7 @@ class AdminPageTests(LibraryCase):
         self.assertTrue(found["services"] and all(item["works"] for item in found["services"]), found["services"])
         self.assertEqual(found["files"]["failed"], 0)
         self.assertGreater(found["files"]["ready"], 0)
+        self.assertNotIn("reranker", {item["name"] for item in found["services"]})
         self.assertEqual([item["use"] for item in found["models"]], ["answers", "ranking"])
         self.assertIsNone(found["people"])
         self.assertEqual(found["facts"]["on"], False)
