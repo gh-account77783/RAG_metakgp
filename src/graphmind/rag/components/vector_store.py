@@ -19,7 +19,10 @@ class VectorStore(Protocol):
     def count_version(self, installation_id: str, version_id: str) -> int: ...
     def chunk_ids_for_version(self, installation_id: str, version_id: str) -> set[str]: ...
     def search(self, installation_id: str, query: str, limit: int,
-               *, active_version_ids: set[str] | None = None) -> list[SearchHit]: ...
+               *, active_version_ids: set[str] | None = None,
+               query_vector: list[float] | None = None) -> list[SearchHit]: ...
+    def nearest(self, installation_id: str, chunk_ids: Sequence[str], limit: int) -> dict[str, list[SearchHit]]: ...
+    def delete_items(self, installation_id: str, chunk_ids: Sequence[str]) -> None: ...
     def delete_document(self, installation_id: str, document_id: str) -> None: ...
     def close(self) -> None: ...
 
@@ -61,8 +64,9 @@ class MemoryVectorStore:
         }
 
     def search(self, installation_id: str, query: str, limit: int,
-               *, active_version_ids: set[str] | None = None) -> list[SearchHit]:
-        query_vector = self.embedding.embed(query)
+               *, active_version_ids: set[str] | None = None,
+               query_vector: list[float] | None = None) -> list[SearchHit]:
+        query_vector = query_vector if query_vector is not None else self.embedding.embed(query)
         hits = [
             SearchHit(chunk_id=chunk_id, score=cosine_similarity(query_vector, vector))
             for (item_installation, chunk_id), (version_id, _, vector, _) in self._items.items()
@@ -70,6 +74,17 @@ class MemoryVectorStore:
             and (active_version_ids is None or version_id in active_version_ids)
         ]
         return sorted(hits, key=lambda item: (-item.score, item.chunk_id))[:limit]
+
+    def nearest(self, installation_id: str, chunk_ids: Sequence[str], limit: int) -> dict[str, list[SearchHit]]:
+        vectors = {key: vector for (owner, key), (_, _, vector, _) in self._items.items() if owner == installation_id}
+        return {key: sorted((SearchHit(other, cosine_similarity(vectors[key], vector))
+                             for other, vector in vectors.items() if other != key),
+                            key=lambda item: (-item.score, item.chunk_id))[:limit]
+                for key in chunk_ids if key in vectors}
+
+    def delete_items(self, installation_id: str, chunk_ids: Sequence[str]) -> None:
+        for chunk_id in chunk_ids:
+            self._items.pop((installation_id, chunk_id), None)
 
     def delete_document(self, installation_id: str, document_id: str) -> None:
         for key, (_, item_document, _, _) in list(self._items.items()):
@@ -199,7 +214,8 @@ class ChromaVectorStore:
             raise DependencyUnavailableError("Chroma chunk-ID read failed") from exc
 
     def search(self, installation_id: str, query: str, limit: int,
-               *, active_version_ids: set[str] | None = None) -> list[SearchHit]:
+               *, active_version_ids: set[str] | None = None,
+               query_vector: list[float] | None = None) -> list[SearchHit]:
         if active_version_ids == set():
             return []
         try:
@@ -207,7 +223,7 @@ class ChromaVectorStore:
             if active_version_ids is not None:
                 filters.append({"version_id": {"$in": sorted(active_version_ids)}})
             collection = self._get_collection()
-            query_vector = self.embedding.embed(query)
+            query_vector = query_vector if query_vector is not None else self.embedding.embed(query)
             where = {"$and": filters} if len(filters) > 1 else filters[0]
             result = collection.query(
                 query_embeddings=[query_vector],
@@ -251,6 +267,37 @@ class ChromaVectorStore:
             raise
         except Exception as exc:
             raise DependencyUnavailableError("Chroma query failed") from exc
+
+    def nearest(self, installation_id: str, chunk_ids: Sequence[str], limit: int) -> dict[str, list[SearchHit]]:
+        """The stored items most like each of these, which are themselves stored."""
+        if not chunk_ids:
+            return {}
+        try:
+            collection = self._get_collection()
+            stored = collection.get(ids=list(chunk_ids), include=["embeddings"])
+            ids = list(stored["ids"])
+            if not ids:
+                return {}
+            result = collection.query(query_embeddings=[list(map(float, item)) for item in stored["embeddings"]],
+                                      n_results=limit + 1, where={"installation_id": {"$eq": installation_id}},
+                                      include=["distances"])
+            return {key: [SearchHit(str(other), 1.0 - float(distance))
+                          for other, distance in zip(others, distances, strict=True) if other != key][:limit]
+                    for key, others, distances in zip(ids, result["ids"], result["distances"], strict=True)}
+        except GraphMindError:
+            raise
+        except Exception as exc:
+            raise DependencyUnavailableError("Chroma query failed") from exc
+
+    def delete_items(self, installation_id: str, chunk_ids: Sequence[str]) -> None:
+        if not chunk_ids:
+            return
+        try:
+            self._get_collection().delete(ids=list(chunk_ids), where={"installation_id": {"$eq": installation_id}})
+        except GraphMindError:
+            raise
+        except Exception as exc:
+            raise DependencyUnavailableError("Chroma cleanup failed") from exc
 
     def delete_document(self, installation_id: str, document_id: str) -> None:
         try:

@@ -1,4 +1,7 @@
-"""GraphMind's explicit document references, not an entity/community graph."""
+"""GraphMind's graph: links people typed between documents, and the facts read in passages.
+
+Facts and names are held by id alone; their words are in SQLite.
+"""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -30,11 +33,21 @@ class GraphStore(Protocol):
     def delete_document(self, installation_id: str, document_id: str) -> None: ...
     def reference_targets(self, installation_id: str, seed_chunk_ids: Sequence[str], *,
                           active_version_ids: set[str], limit: int = 8) -> list[str]: ...
+    def add_facts(self, installation_id: str, facts: Sequence[dict[str, str]]) -> None: ...
+    def link_names(self, installation_id: str, pairs: Sequence[tuple[str, str, float]]) -> None: ...
+    def remove_facts(self, installation_id: str, fact_ids: Sequence[str], name_ids: Sequence[str]) -> None: ...
+    def connected(self, installation_id: str, name_ids: Sequence[str], *, active_version_ids: set[str],
+                  limit: int) -> list[dict[str, str]]: ...
+    def alike(self, installation_id: str, name_ids: Sequence[str]) -> list[tuple[str, str, float]]: ...
+    def fact_ids(self, installation_id: str, version_ids: set[str]) -> set[str]: ...
     def close(self) -> None: ...
 
 
 class MemoryGraphStore:
     def __init__(self) -> None:
+        self._facts: dict[tuple[str, str], dict[str, str]] = {}
+        self._names: set[tuple[str, str]] = set()
+        self._alike: dict[tuple[str, str, str], float] = {}
         self._documents: dict[tuple[str, str], Document] = {}
         self._chunks: dict[tuple[str, str], Chunk] = {}
 
@@ -129,6 +142,40 @@ class MemoryGraphStore:
                        if installation == installation_id and document.normalized_name in names
                        and document.document_id in active_documents})[:max(0, limit)]
 
+    def add_facts(self, installation_id: str, facts: Sequence[dict[str, str]]) -> None:
+        for fact in facts:
+            self._facts[(installation_id, fact["fact_id"])] = dict(fact)
+            self._names.update((installation_id, fact[end]) for end in ("subject_id", "object_id"))
+
+    def link_names(self, installation_id: str, pairs: Sequence[tuple[str, str, float]]) -> None:
+        for one, other, score in pairs:
+            self._alike[(installation_id, *sorted((one, other)))] = score
+
+    def remove_facts(self, installation_id: str, fact_ids: Sequence[str], name_ids: Sequence[str]) -> None:
+        for fact_id in fact_ids:
+            self._facts.pop((installation_id, fact_id), None)
+        self._names -= {(installation_id, name) for name in name_ids}
+        for key in [key for key in self._alike if key[0] == installation_id and set(key[1:]) & set(name_ids)]:
+            del self._alike[key]
+
+    def connected(self, installation_id: str, name_ids: Sequence[str], *, active_version_ids: set[str],
+                  limit: int) -> list[dict[str, str]]:
+        return [fact for fact in self.every_fact(installation_id) if fact["version_id"] in active_version_ids
+                and {fact["subject_id"], fact["object_id"]} & set(name_ids)][:limit]
+
+    def alike(self, installation_id: str, name_ids: Sequence[str]) -> list[tuple[str, str, float]]:
+        return sorted((*pair, score) for (owner, one, other), score in self._alike.items() if owner == installation_id
+                      for pair in ((one, other), (other, one)) if pair[0] in set(name_ids))
+
+    def fact_ids(self, installation_id: str, version_ids: set[str]) -> set[str]:
+        return {fact["fact_id"] for fact in self.every_fact(installation_id) if fact["version_id"] in version_ids}
+
+    def every_fact(self, installation_id: str) -> list[dict[str, str]]:
+        return [dict(fact) for (owner, _), fact in sorted(self._facts.items()) if owner == installation_id]
+
+    def name_ids(self, installation_id: str) -> set[str]:
+        return {name for owner, name in self._names if owner == installation_id}
+
     def close(self) -> None:
         return None
 
@@ -140,6 +187,7 @@ class Neo4jGraphStore:
         self.password = password
         self.database = database
         self._driver = None
+        self._fact_indexes = False
 
     def _get_driver(self):
         if self._driver is not None:
@@ -368,12 +416,87 @@ class Neo4jGraphStore:
         except Exception as exc:
             raise DependencyUnavailableError("Neo4j reference-target retrieval failed") from exc
 
+    def _fact_query(self, problem: str, query: str, **values):
+        try:
+            return self._get_driver().execute_query(query, database_=self.database, **values).records
+        except DependencyUnavailableError:
+            raise
+        except Exception as exc:
+            raise DependencyUnavailableError(problem) from exc
+
+    def add_facts(self, installation_id: str, facts: Sequence[dict[str, str]]) -> None:
+        if not facts:
+            return
+        if not self._fact_indexes:  # Without these each write would read the whole graph.
+            for index in ("INDEX graphmind_name IF NOT EXISTS FOR (n:GraphMindName) ON (n.installation_id, n.name_id)",
+                          "INDEX graphmind_fact IF NOT EXISTS FOR ()-[f:FACT]-() ON (f.fact_id)",
+                          "INDEX graphmind_fact_version IF NOT EXISTS FOR ()-[f:FACT]-() ON (f.version_id)"):
+                self._fact_query("Neo4j fact write failed", "CREATE " + index)
+            self._fact_indexes = True
+        self._fact_query("Neo4j fact write failed",
+            """UNWIND $facts AS row
+               MERGE (a:GraphMindName {installation_id: $installation_id, name_id: row.subject_id})
+               MERGE (b:GraphMindName {installation_id: $installation_id, name_id: row.object_id})
+               MERGE (a)-[f:FACT {fact_id: row.fact_id}]->(b)
+               SET f.version_id = row.version_id, f.chunk_id = row.chunk_id""",
+            installation_id=installation_id, facts=[dict(fact) for fact in facts])
+
+    def link_names(self, installation_id: str, pairs: Sequence[tuple[str, str, float]]) -> None:
+        if pairs:
+            self._fact_query("Neo4j fact write failed",
+                """UNWIND $pairs AS row
+                   MATCH (a:GraphMindName {installation_id: $installation_id, name_id: row[0]})
+                   MATCH (b:GraphMindName {installation_id: $installation_id, name_id: row[1]})
+                   MERGE (a)-[s:ALIKE]-(b) SET s.score = row[2]""",
+                installation_id=installation_id, pairs=[[*sorted(pair[:2]), float(pair[2])] for pair in pairs])
+
+    def remove_facts(self, installation_id: str, fact_ids: Sequence[str], name_ids: Sequence[str]) -> None:
+        self._fact_query("Neo4j fact cleanup failed",
+            """UNWIND $fact_ids AS fact_id MATCH (a:GraphMindName)-[f:FACT {fact_id: fact_id}]->()
+               WHERE a.installation_id = $installation_id DELETE f""",
+            installation_id=installation_id, fact_ids=list(fact_ids))
+        self._fact_query("Neo4j fact cleanup failed",
+            """UNWIND $name_ids AS name_id MATCH (n:GraphMindName {installation_id: $installation_id, name_id: name_id})
+               WHERE NOT (n)-[:FACT]-() DETACH DELETE n""",
+            installation_id=installation_id, name_ids=list(name_ids))
+
+    def connected(self, installation_id: str, name_ids: Sequence[str], *, active_version_ids: set[str],
+                  limit: int) -> list[dict[str, str]]:
+        if not name_ids or not active_version_ids:
+            return []
+        return [dict(record) for record in self._fact_query("Neo4j fact retrieval failed",
+            """UNWIND $name_ids AS name_id
+               MATCH (n:GraphMindName {installation_id: $installation_id, name_id: name_id})-[f:FACT]-()
+               WHERE f.version_id IN $versions
+               RETURN DISTINCT f.fact_id AS fact_id, f.version_id AS version_id, f.chunk_id AS chunk_id,
+                      startNode(f).name_id AS subject_id, endNode(f).name_id AS object_id
+               ORDER BY fact_id LIMIT $limit""",
+            installation_id=installation_id, name_ids=list(name_ids), versions=sorted(active_version_ids),
+            limit=int(limit))]
+
+    def alike(self, installation_id: str, name_ids: Sequence[str]) -> list[tuple[str, str, float]]:
+        if not name_ids:
+            return []
+        return [(record["one"], record["other"], float(record["score"])) for record in self._fact_query(
+            "Neo4j fact retrieval failed",
+            """UNWIND $name_ids AS name_id
+               MATCH (n:GraphMindName {installation_id: $installation_id, name_id: name_id})-[s:ALIKE]-(m)
+               RETURN n.name_id AS one, m.name_id AS other, s.score AS score ORDER BY one, other LIMIT 2000""",
+            installation_id=installation_id, name_ids=list(name_ids))]
+
+    def fact_ids(self, installation_id: str, version_ids: set[str]) -> set[str]:
+        return {record["fact_id"] for record in self._fact_query("Neo4j fact retrieval failed",
+            """UNWIND $versions AS version_id
+               MATCH (a:GraphMindName {installation_id: $installation_id})-[f:FACT {version_id: version_id}]->()
+               RETURN f.fact_id AS fact_id""",
+            installation_id=installation_id, versions=sorted(version_ids))}
+
     def delete_installation(self, installation_id: str) -> None:
         try:
             self._get_driver().execute_query(
                 """
                 MATCH (node)
-                WHERE (node:GraphMindDocument OR node:GraphMindVersion OR node:GraphMindChunk)
+                WHERE (node:GraphMindDocument OR node:GraphMindVersion OR node:GraphMindChunk OR node:GraphMindName)
                   AND node.installation_id = $installation_id
                 DETACH DELETE node
                 """,

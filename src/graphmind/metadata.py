@@ -27,7 +27,7 @@ from .errors import (
 )
 
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 
 
 def utc_now() -> str:
@@ -169,6 +169,34 @@ DELETE FROM chunks WHERE document_id IN
 """
 
 
+# What an AI model read in each passage, and which passages it has still to read.
+_MIGRATION_6 = """
+CREATE TABLE facts (
+    fact_id TEXT PRIMARY KEY,
+    version_id TEXT NOT NULL REFERENCES versions(version_id),
+    document_id TEXT NOT NULL REFERENCES documents(document_id),
+    chunk_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    object TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    object_id TEXT NOT NULL
+);
+CREATE INDEX idx_facts_version ON facts(version_id);
+CREATE INDEX idx_facts_document ON facts(document_id);
+CREATE INDEX idx_facts_chunk ON facts(chunk_id);
+CREATE INDEX idx_facts_subject ON facts(subject_id);
+CREATE INDEX idx_facts_object ON facts(object_id);
+CREATE TABLE fact_passages (
+    chunk_id TEXT PRIMARY KEY,
+    version_id TEXT NOT NULL REFERENCES versions(version_id),
+    document_id TEXT NOT NULL REFERENCES documents(document_id),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'done', 'failed'))
+);
+CREATE INDEX idx_fact_passages_version ON fact_passages(version_id, status);
+"""
+
+
 def _job_input(job: Job) -> str:
     try:
         if not isinstance(job.payload_json, str) or len(job.payload_json.encode("utf-8")) > 64 * 1024:
@@ -257,6 +285,9 @@ class MetadataStore:
                 if current < 5:
                     _execute_script(connection, _MIGRATION_5)
                     connection.execute("PRAGMA user_version = 5")
+                if current < 6:
+                    _execute_script(connection, _MIGRATION_6)
+                    connection.execute("PRAGMA user_version = 6")
                 connection.commit()
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
@@ -556,7 +587,8 @@ class MetadataStore:
             ).fetchone()
             if job.operation != "delete_document" or row is None or row["deleted_at"] is None:
                 raise JobInputError("Text cleanup requires a document deletion job")
-            connection.execute("DELETE FROM chunks WHERE document_id = ?", (job.document_id,))
+            for table in ("chunks", "facts", "fact_passages"):
+                connection.execute(f"DELETE FROM {table} WHERE document_id = ?", (job.document_id,))
 
     def active_embedding_fingerprints(self) -> set[str]:
         try:
@@ -755,7 +787,7 @@ class MetadataStore:
                 UPDATE jobs SET status = 'failed', error_code = 'superseded_by_delete',
                     lease_owner = NULL, lease_expires_at = NULL, heartbeat_at = NULL,
                     updated_at = ?
-                WHERE document_id = ? AND operation IN ('import_txt', 'import_document', 'build_index')
+                WHERE document_id = ? AND operation IN ('import_txt', 'import_document', 'build_index', 'build_facts')
                   AND status = 'queued'
                 """,
                 (now, document_id),
@@ -905,6 +937,7 @@ class MetadataStore:
                       SELECT 1 FROM jobs AS predecessor
                       WHERE predecessor.document_id = candidate.document_id
                         AND predecessor.status IN ('queued', 'running')
+                        AND predecessor.operation <> 'build_facts'
                         AND (predecessor.created_at, predecessor.job_id)
                             < (candidate.created_at, candidate.job_id)
                   ))
@@ -973,10 +1006,11 @@ class MetadataStore:
         return [self._job(row) for row in rows]
 
     def latest_jobs(self, document_id: str | None = None) -> dict[str, Job]:
-        """The newest job of each document, or of one document."""
+        """The newest job of each document, or of one document. Reading facts changes nothing about it."""
         with self.connection() as connection:
             rows = connection.execute(
-                "SELECT * FROM jobs WHERE ? IS NULL OR document_id = ? ORDER BY created_at, job_id",
+                """SELECT * FROM jobs WHERE (? IS NULL OR document_id = ?) AND operation <> 'build_facts'
+                   ORDER BY created_at, job_id""",
                 (document_id, document_id)).fetchall()
         return {str(row["document_id"]): self._job(row) for row in rows}
 
