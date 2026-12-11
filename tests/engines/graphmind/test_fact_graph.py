@@ -369,6 +369,17 @@ class AnsweringTests(FactCase):
         provider.error = ProviderUnavailableError("down")
         self.assertEqual(app.retrieval.retrieve(self.QUESTION), plain)
 
+    def test_a_busy_model_does_not_hold_up_the_answer_for_the_graph(self):
+        class Patient(ExtractiveProvider):
+            max_retries = 4
+
+            def choose_facts(self, question, facts):
+                return [self.max_retries]
+        provider = Patient()
+        app = self.start(provider=provider)
+        self.assertEqual(app.hybrid.connections.choose("q", []), [1])
+        self.assertEqual(provider.max_retries, 4)  # Answers still wait longer.
+
     def test_any_store_failing_costs_only_the_graph(self):
         app = self.example()
         for owner, method in ((app.graph, "connected"), (app.facts.fact_vector, "search")):

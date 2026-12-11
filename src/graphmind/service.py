@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -230,7 +231,11 @@ class GraphMindApplication:
         if self.use_model_admission and isinstance(selected_provider, OllamaProvider):
             selected_provider.inference_lock = self.inference.lock_path
         if self.hybrid is not None and settings.graph_search:
-            self.hybrid.connections = ConnectionSearch(self.facts, getattr(selected_provider, "choose_facts", None))
+            chooser = selected_provider
+            if getattr(chooser, "max_retries", 0) > 1:  # The answer should not wait long for an optional step.
+                chooser = copy.copy(chooser)
+                chooser.max_retries = 1
+            self.hybrid.connections = ConnectionSearch(self.facts, getattr(chooser, "choose_facts", None))
         self.tree = None
         if "tree_navigation" in settings.enabled_engines:
             self.tree = TreeNavigation(self.indexes, self.sources, self.artifacts,
