@@ -20,6 +20,7 @@ from .errors import ConfigurationError, GraphMindError, JobNotFoundError
 from .evaluation import EvaluationRunner, FrozenEvaluationDataset
 from .providers import ExtractiveProvider
 from .host_admin import complete_submission, folder_sources, import_sources, index_status, selected_engines, wizard
+from .overview import check_models
 from .service import GraphMindApplication, build_embedding
 from .rag.components.vector_store import MemoryVectorStore
 from .rag.graphmind.reference_graph import MemoryGraphStore
@@ -100,6 +101,7 @@ def _parser() -> argparse.ArgumentParser:
     subcommands.add_parser("worker-once", help="Run at most one queued ingestion job")
     worker = subcommands.add_parser("worker", help="Run the existing durable queue until stopped")
     worker.add_argument("--poll-seconds", type=_poll_seconds, default=5.0)
+    subcommands.add_parser("models", help="Ask each model in use one small question, to check that it works")
     subcommands.add_parser("facts", help="Read facts in files uploaded before this was switched on, or that failed")
     subcommands.add_parser("status", help="List documents and durable jobs")
     subcommands.add_parser(
@@ -389,6 +391,11 @@ def main(argv: list[str] | None = None) -> None:
                 print(json.dumps({"processed_job": job.job_id if job else None}, indent=2))
             elif args.command == "worker":
                 _run_worker(app.jobs, args.poll_seconds)
+            elif args.command == "models":
+                found = check_models(app)
+                print(json.dumps(found, indent=2, ensure_ascii=False))
+                if not all(item["works"] for item in found):
+                    raise SystemExit(2)
             elif args.command == "facts":
                 if app.facts is None or app.facts.model is None:
                     raise ConfigurationError("Reading facts is not configured")
