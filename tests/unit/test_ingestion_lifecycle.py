@@ -270,8 +270,67 @@ class FormatMatrixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             found = self.passages(Path(temporary), "a.docx", output.getvalue(), chunk_size=400)
         self.assertEqual("\n\n".join(text for _, text in found),
-                         "Inside a control.\n\ncolumn 1: Step one\nStep two\n\ncolumn 1: Row in a control\n\n"
+                         "Inside a control.\n\nStep one\nStep two\nRow in a control\n\n"
                          "non-stop\n\nBoxed once")
+
+    def test_every_passage_of_a_long_table_names_its_columns(self):
+        rows = [(f"Pump {number}", f"{number * 10} bar") for number in range(12)]
+        cell = "<w:tc><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:tc>".format
+        body = "<w:tbl>" + "".join(f"<w:tr>{cell(one)}{cell(two)}</w:tr>"
+                                   for one, two in (("Machine", "Pressure"), *rows)) + "</w:tbl>"
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             f'wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>')
+        markdown = "| Machine | Pressure |\n| --- | --- |\n" + "".join(f"| {one} | {two} |\n" for one, two in rows)
+        for name, content in (("a.docx", output.getvalue()), ("a.md", markdown.encode())):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                found = self.passages(Path(temporary), name, content, chunk_size=120)
+                self.assertGreater(len(found), 2)
+                for _, text in found:
+                    self.assertEqual(text.count("Machine | Pressure"), 1)
+                    self.assertLessEqual(len(text), 120)
+                for one, two in rows:
+                    self.assertEqual(sum(f"{one} | {two}" in text for _, text in found), 1)
+                self.assertNotIn("column 1", str(found))
+                self.assertNotIn("part 2", str(found))
+
+    def test_lines_with_a_bar_that_are_no_table_stay_together(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            found = self.passages(Path(temporary), "a.md", b"a | b\nc | d", chunk_size=400)
+        self.assertEqual(found, [("table lines 1-2", "a | b\nc | d")])
+
+    def test_word_footnotes_are_read_where_they_belong(self):
+        word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        note = lambda number, text: f'<w:footnote w:id="{number}"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:footnote>'
+        for notes, expected in ((f'<w:footnotes xmlns:w="{word}">{note(-1, "")}{note(2, "Except on Sundays.")}</w:footnotes>',
+                                 "The gate opens at six [note: Except on Sundays.] every day."),
+                                ("not XML", "The gate opens at six every day."),
+                                (f'<!DOCTYPE x [<!ENTITY e "x">]><w:footnotes xmlns:w="{word}"/>',
+                                 "The gate opens at six every day.")):
+            output = io.BytesIO()
+            with zipfile.ZipFile(output, "w") as archive:
+                archive.writestr("[Content_Types].xml", "<Types/>")
+                archive.writestr("word/document.xml", f'<w:document xmlns:w="{word}"><w:body><w:p>'
+                                 '<w:r><w:t>The gate opens at six</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r>'
+                                 '<w:r><w:t xml:space="preserve"> every day.</w:t></w:r></w:p></w:body></w:document>')
+                archive.writestr("word/footnotes.xml", notes)
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as temporary:
+                found = self.passages(Path(temporary), "a.docx", output.getvalue(), chunk_size=400)
+                self.assertEqual([text for _, text in found], [expected])
+
+    def test_no_passage_starts_or_ends_inside_a_word(self):
+        words = " ".join(f"word{number:04}" for number in range(300))
+        for name in ("a.txt", "a.md"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                found = self.passages(Path(temporary), name, words.encode(), chunk_size=180)
+                self.assertGreater(len(found), 10)
+                for _, text in found:
+                    self.assertTrue(all(len(word) == 8 for word in text.split()), text)
+        with tempfile.TemporaryDirectory() as temporary:  # Nothing is lost where there are no spaces at all.
+            found = self.passages(Path(temporary), "a.txt", ("\u6f22\u5b57" * 300).encode(), chunk_size=180)
+            self.assertGreater(len(found), 3)
 
     def test_pdf_words_broken_by_typesetting_are_whole_again(self):
         self.assertEqual(readable_pdf_text("the \ufb01nal infor-\nmation o\ufb03ce soft\u00ad\nware"),

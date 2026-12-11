@@ -63,7 +63,8 @@ def _passages(blocks: list[dict[str, object]], size: int) -> list[dict[str, obje
 
     A paragraph alone is often one short line that says little without its
     neighbours. A passage holds up to ``size`` characters and ends early where a
-    heading follows, once it is half full. A heading always stays with its text.
+    heading follows, once it is half full. A heading always stays with its text,
+    and every passage of a long table starts with the table's column names.
     """
     segments: list[dict[str, object]] = []
     group: list[dict[str, object]] = []
@@ -74,19 +75,26 @@ def _passages(blocks: list[dict[str, object]], size: int) -> list[dict[str, obje
         locator = first["locator"] if first is last else f"{first['start']} to {last['end']}"
         if under and not (first is last and first["heading"]):
             locator = f'{locator} under "{under}"'
-        segments.append({"text": "\n\n".join(str(item["text"]) for item in group), "locator": locator})
+        text = ""
+        for before, item in zip([None, *group], group):
+            gap = "" if before is None else "\n" if item.get("table") and item["table"] == before.get("table") else "\n\n"
+            text += gap + str(item["text"])
+        segments.append({"text": columns(group) + text, "locator": locator})
         group.clear()
 
+    def columns(items: list[dict[str, object]]) -> str:
+        return f"{items[0]['columns']}\n" if items and items[0].get("columns") else ""
+
     for block in blocks:
-        length = sum(len(str(item["text"])) + 2 for item in group)
+        length = len(columns(group)) + sum(len(str(item["text"])) + 2 for item in group)
         full = length + len(str(block["text"])) > size or (block["heading"] and length > size // 2)
-        if full and not all(item["heading"] for item in group):
-            waiting = []  # A heading whose text does not fit goes with that text.
-            while group[-1]["heading"]:
+        if full and not all(item["heading"] or item.get("names") for item in group):
+            waiting = []  # A heading or column names whose text does not fit go with that text.
+            while group[-1]["heading"] or group[-1].get("names"):
                 waiting.insert(0, group.pop())
             finish()
             group.extend(waiting)
-            under = waiting[0]["text"] if waiting else under
+            under = next((item["text"] for item in waiting if item["heading"]), under)
         if block["heading"]:
             heading = block["text"]
         if not group:
@@ -142,7 +150,13 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
             while index < len(lines) and lines[index].strip() and "|" in lines[index]:
                 block.append(lines[index])
                 index += 1
-            blocks.append(_line_block("\n".join(block), start + 1, index, f"table lines {start + 1}-{index}"))
+            if len(block) > 2 and re.fullmatch(r"[\s|:-]*-[\s|:-]*", block[1]):  # Two lines of column names, then rows.
+                names = "\n".join(block[:2])
+                blocks.append({**_line_block(names, start + 1, start + 2), "table": start + 1, "names": True})
+                blocks += [{**_line_block(row, number, number), "table": start + 1, "columns": names}
+                           for number, row in enumerate(block[2:], start + 3)]
+            else:
+                blocks.append(_line_block("\n".join(block), start + 1, index, f"table lines {start + 1}-{index}"))
             continue
         start = index
         block = []
@@ -165,7 +179,7 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
     _check_text_limit(segments, limits["max_extracted_chars"])
     return {
         "media_type": "text/markdown",
-        "extractor_fingerprint": "markdown-utf8-passages-v3",
+        "extractor_fingerprint": "markdown-utf8-passages-v4",
         "segments": segments,
         "warnings": ["raw_html_is_untrusted_text", "external_links_are_not_fetched"],
     }
@@ -245,6 +259,7 @@ def _extract_csv(
 
 _WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _WORD_WRAPPERS = {_WORD_NS + name for name in ("sdt", "sdtContent", "customXml", "ins", "moveTo")}
+_NOTE_MARKS = {_WORD_NS + "footnoteReference": "footnote", _WORD_NS + "endnoteReference": "endnote"}
 _FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
 
 
@@ -257,7 +272,7 @@ def _word_blocks(parent: ElementTree.Element):
             yield child
 
 
-def _xml_text(element: ElementTree.Element) -> str:
+def _xml_text(element: ElementTree.Element, notes: dict[str, str] | None = None) -> str:
     values: list[str] = []
 
     def read(node: ElementTree.Element) -> None:
@@ -271,6 +286,8 @@ def _xml_text(element: ElementTree.Element) -> str:
             values.append("-")
         elif node.tag in {_WORD_NS + "br", _WORD_NS + "cr"}:
             values.append("\n")
+        elif notes and node.tag in _NOTE_MARKS and (note := notes.get(_NOTE_MARKS[node.tag] + node.get(_WORD_NS + "id", ""))):
+            values.append(f" [note: {note}]")
         for child in node:
             read(child)
         if node.tag == _WORD_NS + "p":
@@ -278,6 +295,28 @@ def _xml_text(element: ElementTree.Element) -> str:
 
     read(element)
     return _normalize("".join(values)).strip()
+
+
+def _word_xml(xml: bytes) -> ElementTree.Element:
+    lowered = xml.lower()
+    if b"<!doctype" in lowered or b"<!entity" in lowered:
+        raise WorkerFailure("document_parse_error", "DOCX XML declarations are not allowed")
+    try:
+        return ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        raise WorkerFailure("document_parse_error", "DOCX document XML is invalid") from exc
+
+
+def _word_notes(parts: dict[str, bytes]) -> dict[str, str]:
+    """Footnotes and endnotes by kind and number. Damaged ones do not stop the document being read."""
+    notes = {}
+    for kind, xml in parts.items():
+        try:
+            for note in _word_xml(xml):
+                notes[kind + note.get(_WORD_NS + "id", "")] = " ".join(_xml_text(note).split())
+        except WorkerFailure:
+            continue
+    return notes
 
 
 def _safe_docx_archive(archive: zipfile.ZipFile, limits: dict[str, int]) -> None:
@@ -310,17 +349,14 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
                 raise WorkerFailure(
                     "document_parse_error", "DOCX is missing word/document.xml"
                 ) from exc
+            present = set(archive.namelist())
+            notes = _word_notes({kind: archive.read(name) for kind in ("footnote", "endnote")
+                                 if (name := f"word/{kind}s.xml") in present})
     except WorkerFailure:
         raise
     except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
         raise WorkerFailure("document_parse_error", "DOCX archive is invalid") from exc
-    lowered = xml.lower()
-    if b"<!doctype" in lowered or b"<!entity" in lowered:
-        raise WorkerFailure("document_parse_error", "DOCX XML declarations are not allowed")
-    try:
-        root = ElementTree.fromstring(xml)
-    except ElementTree.ParseError as exc:
-        raise WorkerFailure("document_parse_error", "DOCX document XML is invalid") from exc
+    root = _word_xml(xml)
     body = root.find(f".//{_WORD_NS}body")
     if body is None:
         raise WorkerFailure("document_parse_error", "DOCX document body is missing")
@@ -330,7 +366,7 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
     for child in _word_blocks(body):
         if child.tag == _WORD_NS + "p":
             paragraph_number += 1
-            text = _xml_text(child)
+            text = _xml_text(child, notes)
             if text:
                 style = child.find(f"./{_WORD_NS}pPr/{_WORD_NS}pStyle")
                 style_name = style.get(_WORD_NS + "val") if style is not None else None
@@ -341,23 +377,24 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
         elif child.tag == _WORD_NS + "tbl":
             table_number += 1
             rows = (item for item in _word_blocks(child) if item.tag == _WORD_NS + "tr")
+            names = ""  # The first row: the columns' names, or at worst a harmless repeat.
             for row_number, row in enumerate(rows, start=1):
-                cells = [_xml_text(cell) for cell in _word_blocks(row) if cell.tag == _WORD_NS + "tc"]
+                cells = [_xml_text(cell, notes) for cell in _word_blocks(row) if cell.tag == _WORD_NS + "tc"]
                 if any(cells):
-                    rendered = " | ".join(
-                        f"column {number}: {value}"
-                        for number, value in enumerate(cells, start=1)
-                    )
+                    rendered = " | ".join(cells)
                     place = f"table {table_number} row {row_number}"
                     blocks.append({"text": rendered, "locator": f"{place} columns 1-{len(cells)}",
-                                   "start": place, "end": place, "heading": False})
+                                   "start": place, "end": place, "heading": False,
+                                   "table": f"table {table_number}", "columns": names,
+                                   "names": not names and len(cells) > 1})
+                    names = names or " ".join(rendered.split()) if len(cells) > 1 else names
         _check_text_limit(blocks, limits["max_extracted_chars"])
     segments = _passages(blocks, limits["passage_chars"])
     if not segments:
         raise WorkerFailure("empty_document", "DOCX contains no extractable text")
     return {
         "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "extractor_fingerprint": "docx-openxml-passages-v3",
+        "extractor_fingerprint": "docx-openxml-passages-v4",
         "segments": segments,
         "warnings": ["embedded_objects_and_external_relationships_are_not_processed"],
     }
