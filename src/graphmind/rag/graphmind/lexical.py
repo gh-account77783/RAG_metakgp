@@ -44,6 +44,9 @@ class LexicalIndex:
         terms = [term for term in terms if term not in _EVERYDAY_WORDS] or terms
         if not terms:
             return []
+        # A code such as MV-44 is also one phrase, so its parts count for more together.
+        joined = re.findall(r"[^\W_]+(?:[-./_][^\W_]+)+", query.casefold())
+        terms += [" ".join(re.findall(r"[^\W_]+", code)) for code in dict.fromkeys(joined[:16])]
         expression = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
         placeholders = ",".join("?" for _ in index_ids)
         try:

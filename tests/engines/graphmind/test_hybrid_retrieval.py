@@ -236,6 +236,24 @@ class HybridLifecycleTests(unittest.TestCase):
                 evidence = app.retrieval.retrieve("What is the policy of the company on holidays?")
                 self.assertIn("twenty days", evidence[0].excerpt)
 
+    def test_an_exact_code_is_found_among_passages_that_share_its_parts(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "answer.txt").write_text("Form MV-44 renews a licence.", encoding="utf-8")
+            for number in range(6):
+                (root / f"other{number}.txt").write_text(
+                    f"MV office {number}: 44 MV counters, 44 chairs, MV room 44.", encoding="utf-8")
+            with self.application(root) as app:
+                for path in sorted(root.glob("*.txt")):
+                    run_submission(app, path)
+                heads = {item.index_id for item in app.indexes.current("graphmind", revision="hybrid-context-v1")}
+                top = app.hybrid.lexical.search("What is MV-44?", index_ids=heads)[0].chunk_id
+                owner = app.hybrid.lexical.owners([top], index_ids=heads)[top]
+                version = next(item.source_version_id for item in app.indexes.current(
+                    "graphmind", revision="hybrid-context-v1") if item.index_id == owner)
+                document = app.metadata.document(app.metadata.version(version).document_id)
+                self.assertEqual(document.display_name, "answer.txt")
+
     def test_a_reranker_can_set_its_own_cut_off(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
