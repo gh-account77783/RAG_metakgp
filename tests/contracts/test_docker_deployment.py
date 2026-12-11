@@ -117,6 +117,7 @@ class DockerConfigurationTests(unittest.TestCase):
         settings = self.load(output)
         self.assertEqual((settings.answer_provider, settings.embedding_provider, settings.openai_api_key),
                          ('openai', 'openai', 'fixture-nvidia-key-value'))
+        self.assertEqual(settings.reranker_provider, 'nvidia')
         self.assertTrue(0 < settings.openai_requests_per_minute <= 30)
         shown = json.dumps(report) + (output / 'reader.toml').read_text() + (output / 'compose.env').read_text()
         self.assertNotIn('fixture-nvidia-key-value', shown)

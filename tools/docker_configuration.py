@@ -31,7 +31,8 @@ MODELS = {
     # answer, and a smaller output limit can run out before the answer starts.
     'nvidia': {'openai_base_url': 'https://integrate.api.nvidia.com/v1', 'openai_requests_per_minute': 28,
                'embedding_provider': 'openai', 'embedding_model': 'nvidia/nemotron-3.5-embed-1b',
-               'embedding_dimension': 2048, 'reranker_provider': 'none', 'answer_provider': 'openai',
+               'embedding_dimension': 2048, 'reranker_provider': 'nvidia',
+               'reranker_model': 'nvidia/nemotron-3.5-rerank-1b', 'answer_provider': 'openai',
                'answer_model': 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'answer_max_retries': 2,
                'answer_timeout_seconds': 120, 'answer_max_output_tokens': 16384},
     # Everything on this machine, from a retained models folder.

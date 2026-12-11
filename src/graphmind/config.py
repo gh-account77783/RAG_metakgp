@@ -209,7 +209,7 @@ class Settings:
     retrieval_seed_limit: int = 10
     retrieval_profile: str = "legacy"
     enabled_engines: tuple[str, ...] = ("graphmind",)
-    reranker_provider: str = "local"  # "local", "bedrock" or "none"
+    reranker_provider: str = "local"  # "local", "bedrock", "nvidia" or "none"
     reranker_model: str = "cohere.rerank-v3-5:0"
     reranker_dir: str = ""
     bedrock_region: str = "us-west-2"
@@ -404,8 +404,12 @@ class Settings:
             raise ConfigurationError("Chroma requires a loopback host and a port between 1 and 65535")
         if (not self.enabled_engines or set(self.enabled_engines) - {"graphmind", "tree_navigation", "multimodal"}):
             raise ConfigurationError("enabled_engines contains no supported selection")
-        if self.reranker_provider not in {"local", "bedrock", "none"}:
-            raise ConfigurationError("reranker_provider must be 'local', 'bedrock' or 'none'")
+        if self.reranker_provider not in {"local", "bedrock", "nvidia", "none"}:
+            raise ConfigurationError("reranker_provider must be 'local', 'bedrock', 'nvidia' or 'none'")
+        # It reuses the model service's key, which must never reach anyone else.
+        if (self.reranker_provider == "nvidia"
+                and urlparse(self.openai_base_url).hostname != "integrate.api.nvidia.com"):
+            raise ConfigurationError("The nvidia reranker requires NVIDIA's openai_base_url")
         if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d", self.bedrock_region):
             raise ConfigurationError("bedrock_region must be an AWS region such as us-west-2")
         if (self.retrieval_profile == "hybrid" and "graphmind" in self.enabled_engines

@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 from .access import SHARED_OWNER
 from .config import Settings
 from .rag.components.contracts import AdapterStatus
-from .rag.components.openai_compatible import OpenAIClient, OpenAIEmbedding, RequestPace
+from .rag.components.openai_compatible import NVIDIA_RERANKING, NvidiaReranker, OpenAIClient, OpenAIEmbedding, RequestPace
 from .rag.components.bedrock import BedrockClient, BedrockEmbedding, BedrockReranker, NoReranker
 from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaEmbedding
 from .files import FileStore, PrivateFileStore
@@ -37,10 +37,10 @@ def bedrock_client(settings: Settings) -> BedrockClient:
     return BedrockClient(settings.bedrock_region, settings.bedrock_api_key)
 
 
-def openai_client(settings: Settings) -> OpenAIClient:
+def openai_client(settings: Settings, base_url: str = "") -> OpenAIClient:
     limit = settings.openai_requests_per_minute
     pace = RequestPace(settings.data_dir / ".model-requests", limit).wait if limit else None
-    return OpenAIClient(settings.openai_base_url, settings.openai_api_key, pace=pace)
+    return OpenAIClient(base_url or settings.openai_base_url, settings.openai_api_key, pace=pace)
 
 
 def build_embedding(settings: Settings) -> EmbeddingProvider:
@@ -70,6 +70,9 @@ def build_embedding(settings: Settings) -> EmbeddingProvider:
 def build_reranker(settings: Settings, inference: LocalInference):
     if settings.reranker_provider == "bedrock":
         return BedrockReranker(bedrock_client(settings), settings.reranker_model)
+    if settings.reranker_provider == "nvidia":
+        return NvidiaReranker(openai_client(settings, NVIDIA_RERANKING + settings.reranker_model),
+                              settings.reranker_model)
     if settings.reranker_provider == "none":
         return NoReranker()
     return LocalCrossEncoder(Path(settings.reranker_dir), inference)

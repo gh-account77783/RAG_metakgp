@@ -1,14 +1,20 @@
-"""Embeddings from any service that speaks the OpenAI HTTP API, such as NVIDIA's."""
+"""Embeddings from any service that speaks the OpenAI HTTP API, and NVIDIA's reranking."""
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
+import math
 from pathlib import Path
 import time
 from typing import Any
 
 from ...http_client import HttpClientError, HttpStatusError, JsonTransport, UrllibJsonTransport
 from ...locking import exclusive_file_lock
-from .bedrock import HostedEmbedding
+from .bedrock import HostedEmbedding, HostedReranker, NoReranker
+from .contracts import AdapterStatus
+
+log = logging.getLogger(__name__)
+NVIDIA_RERANKING = "https://ai.api.nvidia.com/v1/retrieval/"  # The model's name follows.
 
 
 class RequestPace:
@@ -102,3 +108,35 @@ class OpenAIEmbedding(HostedEmbedding):
             body["input_type"] = "query" if question else "passage"
         payload = self.client.post("/embeddings", body, timeout=self.timeout)
         return [item["embedding"] for item in sorted(payload["data"], key=lambda item: item["index"])]
+
+
+class NvidiaReranker(HostedReranker):
+    """NVIDIA's reranking service, which has its own address and format."""
+
+    def __init__(self, client: OpenAIClient, model: str, *, timeout: float = 30.0) -> None:
+        self.client = client
+        self.model = model
+        self.timeout = timeout
+
+    def identity(self) -> dict[str, object]:
+        return {"provider": "nvidia", "model": self.model}
+
+    def readiness(self) -> AdapterStatus:
+        return AdapterStatus("nvidia-reranker", bool(self.client.api_key),
+                             "configured" if self.client.api_key else "credential missing")
+
+    def score(self, question: str, passages: list[str]) -> list[float]:
+        if not passages:
+            return []
+        try:
+            rankings = self.client.post("/reranking", {
+                "model": self.model, "query": {"text": question}, "truncate": "END",
+                "passages": [{"text": text} for text in passages]}, timeout=self.timeout, retries=1)["rankings"]
+            scores = {int(item["index"]): 1 / (1 + math.exp(-float(item["logit"]))) for item in rankings}
+            if set(scores) != set(range(len(passages))) or not all(map(math.isfinite, scores.values())):
+                raise ValueError("Incomplete ranking")
+        except (HttpClientError, ArithmeticError, KeyError, TypeError, ValueError) as exc:
+            # These models are retired at short notice, and a plainer order beats no answer.
+            log.warning("Reranking is unavailable (%s); the search order is kept", type(exc).__name__)
+            return NoReranker().score(question, passages)
+        return [scores[index] for index in range(len(passages))]

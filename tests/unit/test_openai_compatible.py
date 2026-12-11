@@ -12,8 +12,8 @@ from graphmind.errors import (
 )
 from graphmind.http_client import HttpStatusError, HttpTimeoutError
 from graphmind.providers import OpenAIProvider
-from graphmind.rag.components.openai_compatible import OpenAIClient, OpenAIEmbedding, RequestPace
-from graphmind.service import build_answer_provider, build_embedding
+from graphmind.rag.components.openai_compatible import NvidiaReranker, OpenAIClient, OpenAIEmbedding, RequestPace
+from graphmind.service import build_answer_provider, build_embedding, build_reranker
 
 KEY, BASE = "fixture-openai-key", "https://models.example.test/v1"
 EVIDENCE = [Evidence("c1", "d", "v", "Guide.pdf", "page 4", "Leave is 21 days.", "hybrid", 1.0)]
@@ -43,6 +43,38 @@ def chat(text, finish="stop"):
 
 def vectors(*rows):
     return {"data": [{"index": index, "embedding": row} for index, row in rows]}
+
+
+class RerankerTests(unittest.TestCase):
+    def test_the_best_passage_scores_highest_whatever_order_the_service_returns(self):
+        api, transport = client({"rankings": [{"index": 1, "logit": 2.0}, {"index": 0, "logit": -9.0}]})
+        scores = NvidiaReranker(api, "nvidia/m").score("q", ["a", "b"])
+        self.assertGreater(scores[1], scores[0])
+        self.assertTrue(all(0 < value < 1 for value in scores))  # Low logits must not drop a passage.
+        self.assertEqual(transport.calls[0][1], BASE + "/reranking")
+        self.assertEqual(transport.calls[0][3], {"model": "nvidia/m", "query": {"text": "q"}, "truncate": "END",
+                                                 "passages": [{"text": "a"}, {"text": "b"}]})
+
+    def test_search_order_is_kept_when_the_service_is_gone(self):
+        for replies in ([HttpStatusError(410)], [HttpStatusError(503)] * 2, [{"rankings": []}], [{}],
+                        [{"rankings": [{"index": 0, "logit": 1.0}, {"index": 0, "logit": 2.0}]}]):
+            api, _ = client(*replies)
+            with self.subTest(replies=replies), self.assertLogs("graphmind", "WARNING") as logged:
+                scores = NvidiaReranker(api, "nvidia/m").score("q", ["a", "b"])
+                self.assertGreater(scores[0], scores[1])
+                self.assertNotIn(KEY, str(logged.output))
+
+    def test_the_key_is_only_ever_sent_to_the_service_it_belongs_to(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            def settings(base):
+                return Settings.load(dotenv_path=Path(temporary) / "missing.env", environ={}, explicit={
+                    "reranker_provider": "nvidia", "reranker_model": "nvidia/m", "openai_base_url": base,
+                    "openai_api_key": KEY, "data_dir": Path(temporary)})
+            reranker = build_reranker(settings("https://integrate.api.nvidia.com/v1"), None)
+            self.assertEqual(reranker.client.base_url, "https://ai.api.nvidia.com/v1/retrieval/nvidia/m")
+            for base in ("https://models.example.test/v1", "https://nvidia.com.example.test/v1", ""):
+                with self.subTest(base=base), self.assertRaises(ConfigurationError):
+                    settings(base)
 
 
 class AnswerTests(unittest.TestCase):

@@ -114,12 +114,31 @@ class BedrockEmbedding(HostedEmbedding):
         return [payload["embedding"]]
 
 
-class BedrockReranker:
-    """Cohere Rerank 3.5 or Amazon Rerank 1.0."""
+class HostedReranker:
+    """What any reranking service called over HTTPS has in common."""
 
     # Hosted rerankers give low absolute scores even to good passages, so keep
     # their order and let the answering model decide what is irrelevant.
     min_relevance = 0.0
+
+    def score(self, question: str, passages: list[str]) -> list[float]:
+        raise NotImplementedError
+
+    def score_pairs(self, pairs: list[tuple[str, str]]) -> list[float]:
+        """Score pairs whose questions may differ, with one request per question."""
+        groups: dict[str, list[int]] = {}
+        for index, (question, _) in enumerate(pairs):
+            groups.setdefault(question, []).append(index)
+        scores = [0.0] * len(pairs)
+        for question, indexes in groups.items():
+            found = self.score(question, [pairs[index][1] for index in indexes])
+            for index, score in zip(indexes, found, strict=True):
+                scores[index] = score
+        return scores
+
+
+class BedrockReranker(HostedReranker):
+    """Cohere Rerank 3.5 or Amazon Rerank 1.0."""
 
     def __init__(self, client: BedrockClient, model: str, *, timeout: float = 60.0) -> None:
         self.client = client
@@ -149,18 +168,6 @@ class BedrockReranker:
         except (KeyError, TypeError, ValueError) as exc:
             raise DependencyUnavailableError("Bedrock returned an invalid ranking") from exc
         return [scores[index] for index in range(len(passages))]
-
-    def score_pairs(self, pairs: list[tuple[str, str]]) -> list[float]:
-        """Score pairs whose questions may differ, with one request per question."""
-        groups: dict[str, list[int]] = {}
-        for index, (question, _) in enumerate(pairs):
-            groups.setdefault(question, []).append(index)
-        scores = [0.0] * len(pairs)
-        for question, indexes in groups.items():
-            found = self.score(question, [pairs[index][1] for index in indexes])
-            for index, score in zip(indexes, found, strict=True):
-                scores[index] = score
-        return scores
 
 
 class NoReranker:

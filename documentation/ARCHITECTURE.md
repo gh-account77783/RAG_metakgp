@@ -119,7 +119,7 @@ selects relevant passages inside at most the configured number of target documen
 Evidence retains its original passage and locator instead of an 800-character
 prefix. Exact repeated passages are collapsed and evidence is bounded per source.
 
-`reranker_provider` selects Amazon Bedrock, a local model or `none`, which keeps the
+`reranker_provider` selects Amazon Bedrock, NVIDIA, a local model or `none`, which keeps the
 blended order. The local choice requires an explicitly retained, verified
 `BAAI/bge-reranker-v2-m3` directory in `reranker_dir`. It performs no automatic model
 download or hosted fallback. The worker loads safetensors locally, verifies the
