@@ -10,7 +10,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from .config import Settings
 from .rag.components.contracts import Chunk, Document, Job, JobStatus, Version, VersionStatus
@@ -65,6 +65,26 @@ def _within(path: Path, roots: tuple[Path, ...]) -> bool:
     return False
 
 
+def _windows(text: str, size: int, overlap: int) -> Iterator[tuple[int, int]]:
+    """Where to cut a long text: after a line if one ends in the second half, else between words."""
+    start = 0
+    while start < len(text):
+        end = min(len(text), start + size)
+        if end < len(text):
+            half = start + max(1, size // 2)
+            cut = max(text.rfind("\n", half, end), -1)
+            cut = cut if cut > start else text.rfind(" ", half, end)
+            end = cut + 1 if cut > start else end
+        yield start, end
+        if end >= len(text):
+            return
+        following = max(start + 1, end - overlap)
+        if following < end and not text[following - 1].isspace():
+            space = re.search(r"\s", text[following:end])
+            following += space.end() if space else 0
+        start = following
+
+
 def deterministic_chunks(
     text: str,
     *,
@@ -73,16 +93,9 @@ def deterministic_chunks(
     chunk_size: int,
     overlap: int,
 ) -> list[Chunk]:
-    """Preserve the P2 TXT chunking and identifiers exactly."""
     chunks: list[Chunk] = []
-    start = 0
     ordinal = 0
-    while start < len(text):
-        end = min(len(text), start + chunk_size)
-        if end < len(text):
-            newline = text.rfind("\n", start + max(1, chunk_size // 2), end)
-            if newline > start:
-                end = newline + 1
+    for start, end in _windows(text, chunk_size, overlap):
         payload = text[start:end]
         if payload.strip():
             line_start = text.count("\n", 0, start) + 1
@@ -108,9 +121,6 @@ def deterministic_chunks(
                 )
             )
             ordinal += 1
-        if end >= len(text):
-            break
-        start = max(start + 1, end - overlap)
     return chunks
 
 
@@ -128,14 +138,8 @@ def deterministic_segment_chunks(
     absolute_offset = 0
     for segment in extraction.segments:
         text = segment.text
-        start = 0
         part = 1
-        while start < len(text):
-            end = min(len(text), start + chunk_size)
-            if end < len(text):
-                newline = text.rfind("\n", start + max(1, chunk_size // 2), end)
-                if newline > start:
-                    end = newline + 1
+        for start, end in _windows(text, chunk_size, overlap):
             payload = text[start:end]
             if payload.strip():
                 locator = segment.locator
@@ -164,9 +168,6 @@ def deterministic_segment_chunks(
                 )
                 ordinal += 1
                 part += 1
-            if end >= len(text):
-                break
-            start = max(start + 1, end - overlap)
         absolute_offset += len(text) + 1
     return chunks
 
@@ -226,11 +227,11 @@ class IngestionService:
 
     @property
     def txt_chunker_fingerprint(self) -> str:
-        return f"txt-window-v1:size={self.settings.chunk_size}:overlap={self.settings.chunk_overlap}"
+        return f"txt-window-v2:size={self.settings.chunk_size}:overlap={self.settings.chunk_overlap}"
 
     @property
     def segment_chunker_fingerprint(self) -> str:
-        return f"segment-window-v1:size={self.settings.chunk_size}:overlap={self.settings.chunk_overlap}"
+        return f"segment-window-v2:size={self.settings.chunk_size}:overlap={self.settings.chunk_overlap}"
 
     @property
     def chunker_fingerprint(self) -> str:
