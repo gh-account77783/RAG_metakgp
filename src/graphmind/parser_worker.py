@@ -81,7 +81,12 @@ def _passages(blocks: list[dict[str, object]], size: int) -> list[dict[str, obje
         length = sum(len(str(item["text"])) + 2 for item in group)
         full = length + len(str(block["text"])) > size or (block["heading"] and length > size // 2)
         if full and not all(item["heading"] for item in group):
+            waiting = []  # A heading whose text does not fit goes with that text.
+            while group[-1]["heading"]:
+                waiting.insert(0, group.pop())
             finish()
+            group.extend(waiting)
+            under = waiting[0]["text"] if waiting else under
         if block["heading"]:
             heading = block["text"]
         if not group:
@@ -160,7 +165,7 @@ def _extract_markdown(path: Path, limits: dict[str, int]) -> dict[str, object]:
     _check_text_limit(segments, limits["max_extracted_chars"])
     return {
         "media_type": "text/markdown",
-        "extractor_fingerprint": "markdown-utf8-passages-v2",
+        "extractor_fingerprint": "markdown-utf8-passages-v3",
         "segments": segments,
         "warnings": ["raw_html_is_untrusted_text", "external_links_are_not_fetched"],
     }
@@ -352,7 +357,7 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
         raise WorkerFailure("empty_document", "DOCX contains no extractable text")
     return {
         "media_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "extractor_fingerprint": "docx-openxml-passages-v2",
+        "extractor_fingerprint": "docx-openxml-passages-v3",
         "segments": segments,
         "warnings": ["embedded_objects_and_external_relationships_are_not_processed"],
     }

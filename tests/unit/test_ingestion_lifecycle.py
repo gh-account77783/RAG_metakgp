@@ -242,6 +242,14 @@ class FormatMatrixTests(unittest.TestCase):
         self.assertTrue(found[0][1].startswith("Valves\n\nThe zephyr"))
         self.assertTrue(all('under "Valves"' in locator for locator, _ in found))
 
+    def test_a_heading_moves_on_with_the_text_that_does_not_fit_after_it(self):
+        word = self.word_file([("Heading1", "Alpha"), "A short rule.", ("Heading1", "Beta"), "Beta rule. " * 10])
+        with tempfile.TemporaryDirectory() as temporary:
+            found = self.passages(Path(temporary), "a.docx", word, chunk_size=130)
+        self.assertEqual([text[:20] for _, text in found], ["Alpha\n\nA short rule.", "Beta\n\nBeta rule. Bet"])
+        self.assertEqual([locator for locator, _ in found], ['paragraph 1 to paragraph 2 under "Alpha"',
+                                                             'paragraph 3 to paragraph 4 under "Beta"'])
+
     def test_word_text_inside_content_controls_and_table_cells_is_kept(self):
         def paragraph(text):
             return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
