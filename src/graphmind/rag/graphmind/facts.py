@@ -347,14 +347,22 @@ class FactGraph:
         return found
 
     def consistent(self, version_ids: set[str]) -> bool:
-        """Whether every store holds exactly the recorded facts of these versions."""
+        """Whether every store holds the recorded facts of these versions and no others.
+
+        A passage whose step was cut short, and is still to be finished, may differ.
+        """
         with self.metadata.connection() as connection:
-            record = {row[0] for part in groups(version_ids) for row in connection.execute(
-                f"SELECT fact_id FROM facts WHERE version_id IN ({marks(part)})", part)}
+            record = dict(row for part in groups(version_ids) for row in connection.execute(
+                f"""SELECT f.fact_id, p.status FROM facts f JOIN fact_passages p ON p.chunk_id=f.chunk_id
+                    WHERE f.version_id IN ({marks(part)})""", part))
             holding = {row[0] for row in connection.execute("SELECT DISTINCT version_id FROM facts")} & version_ids
+        if not record:
+            return True
+        finished = {key for key, status in record.items() if status == "done"}
         vectors = {key for version in holding
                    for key in self.fact_vector.chunk_ids_for_version(self.installation_id, version)}
-        return not record or record == vectors == self.graph.fact_ids(self.installation_id, version_ids)
+        return all(finished <= held <= set(record) for held in (
+            vectors, self.graph.fact_ids(self.installation_id, version_ids)))
 
     def close(self) -> None:
         self.fact_vector.close()

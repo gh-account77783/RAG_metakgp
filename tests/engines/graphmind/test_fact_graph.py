@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from graphmind.access import Access
 from graphmind.embeddings import HashEmbedding
-from graphmind.errors import ConfigurationError, ProviderResponseError, ProviderUnavailableError, RetryableQueryError
+from graphmind.errors import ConfigurationError, EmbeddingUnavailableError, ProviderResponseError, ProviderUnavailableError, RetryableQueryError
 from graphmind.providers import ExtractiveProvider, GroundedProvider
 from graphmind.rag.components.contracts import Chunk, SearchHit
 from graphmind.rag.graphmind.connections import page_rank
@@ -153,6 +153,36 @@ class BuildingTests(FactCase):
             connection.execute("UPDATE jobs SET available_at=created_at")
         self.drain(app)
         self.assertEqual(len(self.rows(app, "SELECT * FROM facts")), 1)
+
+    def test_a_step_cut_short_is_not_a_fault_and_is_finished_later(self):
+        app = self.start()
+        self.upload(app, "people.txt", PEOPLE)
+        with patch.object(app.facts.name_vector, "upsert_version", side_effect=EmbeddingUnavailableError("busy")):
+            self.drain(app)
+        self.assertTrue(self.rows(app, "SELECT 1 FROM facts"))
+        self.assertTrue(app.audit_manifest().available)
+        with app.metadata.transaction() as connection:
+            connection.execute("UPDATE jobs SET available_at=created_at")
+        self.drain(app)
+        record, vector, graph = self.stored(app)
+        self.assertTrue(record == vector == graph)
+        self.assertTrue(app.audit_manifest().available)
+
+    def test_stores_that_differ_are_a_fault(self):
+        app = self.start()
+        self.upload(app, "people.txt", PEOPLE)
+        self.drain(app)
+        fact = self.rows(app, "SELECT fact_id FROM facts")[0][0]
+        for owner, remove in ((app.graph, lambda: app.graph.remove_facts(app.installation_id, [fact], [])),
+                              (app.facts.fact_vector, lambda: app.facts.fact_vector.delete_items(app.installation_id, [fact]))):
+            with self.subTest(owner=type(owner).__name__):
+                remove()
+                self.assertFalse(app.audit_manifest().available)
+                with app.metadata.transaction() as connection:
+                    connection.execute("UPDATE fact_passages SET status='pending'")
+                app.facts.request_missing()
+                self.drain(app)
+                self.assertTrue(app.audit_manifest().available)
 
     def test_a_long_file_never_holds_up_another_upload(self):
         app = self.start(chunk_size=60)
