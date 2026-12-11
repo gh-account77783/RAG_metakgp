@@ -124,7 +124,8 @@ class AnswerTests(unittest.TestCase):
 
     def test_a_service_that_refuses_an_option_is_asked_again_without_it(self):
         refusal = HttpStatusError(400)
-        for refusals, kept in ((1, {"max_completion_tokens", "response_format"}), (2, {"max_tokens"})):
+        for refusals, kept in ((1, {"max_tokens", "temperature", "response_format"}),
+                               (2, {"max_completion_tokens", "response_format"}), (3, {"max_tokens"})):
             provider, transport = self.provider(*[refusal] * refusals, chat(REPLY), chat(REPLY))
             with self.subTest(refusals=refusals):
                 self.assertEqual(provider.answer("Q?", EVIDENCE).outcome, Outcome.ANSWER)
@@ -138,10 +139,21 @@ class AnswerTests(unittest.TestCase):
         with self.assertRaises(ProviderError):
             provider.answer("Q?", EVIDENCE)
         self.assertEqual(len(transport.calls), 2)
-        provider, transport = self.provider(*[HttpStatusError(422)] * 3)
+        provider, transport = self.provider(*[HttpStatusError(422)] * 4)
         with self.assertRaises(ProviderError):
             provider.answer("Q?", EVIDENCE)
-        self.assertEqual(len(transport.calls), 3)
+        self.assertEqual(len(transport.calls), 4)
+
+    def test_a_service_is_told_the_form_of_the_answer(self):
+        provider, transport = self.provider(chat(REPLY))
+        provider.answer("Q?", EVIDENCE)
+        form = transport.calls[0][3]["response_format"]
+        self.assertEqual(form["type"], "json_schema")
+        self.assertIn("sentences", form["json_schema"]["schema"]["properties"])
+        transport = Transport(chat(REPLY))
+        OpenAIProvider(OpenAIClient("https://integrate.api.nvidia.com/v1", KEY, transport=transport),
+                       "nvidia/m").answer("Q?", EVIDENCE)
+        self.assertEqual(transport.calls[0][3]["response_format"], {"type": "json_object"})
 
     def test_a_missing_key_sends_nothing(self):
         provider, transport = self.provider(key="")

@@ -413,7 +413,8 @@ class OpenAIProvider(GroundedProvider):
     """Any chat model behind an OpenAI-compatible HTTP API."""
 
     # Services differ in the options they accept, so a refusal moves on to the next set.
-    OPTIONS = ("max_tokens temperature response_format", "max_completion_tokens response_format", "max_tokens")
+    OPTIONS = ("max_tokens temperature schema", "max_tokens temperature json", "max_completion_tokens schema",
+               "max_tokens")
 
     def __init__(self, client: OpenAIClient, model: str, *, timeout: float = 60.0, max_retries: int = 2,
                  retry_backoff: float = 2.0, max_context_chars: int = 24_000, max_output_tokens: int = 1500,
@@ -428,6 +429,8 @@ class OpenAIProvider(GroundedProvider):
         self.max_output_tokens = max_output_tokens
         self.sleep = sleep
         self.options: str | None = None  # The set this service accepts, once known.
+        if urlparse(client.base_url).hostname == "integrate.api.nvidia.com":
+            self.OPTIONS = self.OPTIONS[1:]  # Its models were tried and tested without a schema.
 
     def _require_credentials(self) -> None:
         if not self.client.api_key:
@@ -435,7 +438,7 @@ class OpenAIProvider(GroundedProvider):
 
     def _complete(self, system: str, user: str, schema: dict[str, Any], *,
                   images: Sequence[Evidence] = ()) -> str:
-        payload = self._chat([{"role": "system", "content": system}, {"role": "user", "content": user}])
+        payload = self._chat([{"role": "system", "content": system}, {"role": "user", "content": user}], schema)
         try:
             choice = payload["choices"][0]
             content = choice["message"]["content"]
@@ -445,14 +448,22 @@ class OpenAIProvider(GroundedProvider):
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
             raise ProviderResponseError("The model service returned an incomplete or invalid answer") from exc
 
-    def _chat(self, messages: list[dict[str, str]]) -> dict[str, Any]:
-        values = {"max_tokens": self.max_output_tokens, "max_completion_tokens": self.max_output_tokens,
-                  "temperature": 0, "response_format": {"type": "json_object"}}
+    def _chat(self, messages: list[dict[str, str]], schema: dict[str, Any]) -> dict[str, Any]:
+        values = {
+            "max_tokens": {"max_tokens": self.max_output_tokens},
+            "max_completion_tokens": {"max_completion_tokens": self.max_output_tokens},
+            "temperature": {"temperature": 0},
+            "json": {"response_format": {"type": "json_object"}},
+            # Small models may otherwise repeat the schema instead of following it.
+            "schema": {"response_format": {"type": "json_schema",
+                                           "json_schema": {"name": "reply", "schema": schema}}},
+        }
         refusal: ProviderError | None = None
         for options in (self.options,) if self.options else self.OPTIONS:
             try:
                 payload = self._post(self.client.url("/chat/completions"), self.client.headers(), {
-                    "model": self.model, "messages": messages, **{name: values[name] for name in options.split()}})
+                    "model": self.model, "messages": messages,
+                    **{key: value for name in options.split() for key, value in values[name].items()}})
             except ProviderError as exc:
                 if not isinstance(exc.__cause__, HttpStatusError) or exc.__cause__.status not in {400, 422}:
                     raise
