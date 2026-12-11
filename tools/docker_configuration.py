@@ -40,6 +40,9 @@ MODELS = {
     'ollama': {'embedding_provider': 'ollama', 'embedding_model': 'bge-m3', 'embedding_dimension': 1024,
                'reranker_provider': 'none', 'answer_provider': 'ollama',
                'answer_mode': 'local', 'answer_model': 'qwen3:4b', 'answer_timeout_seconds': 240},
+    # Any service that speaks the OpenAI API, named in the profile.
+    'custom': {'answer_provider': 'openai', 'reranker_provider': 'none', 'answer_max_retries': 4,
+               'answer_timeout_seconds': 120, 'answer_max_output_tokens': 8192},
     # No model at all: checks an installation without keys, downloads or cost.
     'diagnostic': {'embedding_provider': 'hash', 'embedding_dimension': 384, 'reranker_provider': 'none',
                    'answer_provider': 'extractive'},
@@ -50,17 +53,28 @@ KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
 REQUIRED = {'schema_version', 'mode', 'models'}
 OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email', 'smtp_file',
             'google_file', 'models_dir', 'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
-            'reranker_model', 'local_reranker', 'signup', 'monitoring', 'facts'}
+            'reranker_model', 'local_reranker', 'signup', 'monitoring', 'facts', 'answers', 'search', 'ranking', 'gpu'}
 LOCAL_PORTS = (8000, 8001)
 # Saves typing the long Compose command, and keeps admin commands from restarting anything.
 LAUNCHER = """#!/bin/sh
-# Docker Compose for this GraphMind installation. "gm admin ..." runs host commands.
+# Docker Compose for this GraphMind installation. "gm admin ..." runs host commands,
+# and "gm download-models" fetches the models that run on this computer.
 if [ "$1" = admin ]; then
   shift
   set -- run --rm --no-deps admin "$@"
   if [ ! -t 0 ] || [ ! -t 1 ]; then shift; set -- run -T "$@"; fi
 fi
-exec docker compose --env-file {settings} {compose} "$@"
+{download}exec docker compose --env-file {settings} {compose} "$@"
+"""
+OLLAMA_IMAGE = 'ollama/ollama:0.34.0'
+# Compose mounts the models read-only, so a container that only downloads puts them there.
+DOWNLOAD = """if [ "$1" = download-models ]; then
+  exec docker run --rm -v {folder}:/root/.ollama/models --entrypoint /bin/sh {image} -c '
+    ollama serve >/dev/null 2>&1 &
+    for second in $(seq 30); do ollama list >/dev/null 2>&1 && break; sleep 1; done
+    for model in {models}; do ollama pull "$model" || exit 1; done
+    chmod -R a+rX /root/.ollama/models && touch /root/.ollama/models/.complete'
+fi
 """
 # Kept in memory only, reachable by this installation's containers, never by the network.
 REDIS = """bind 127.0.0.1
@@ -100,11 +114,60 @@ def key_text(path):
     return key
 
 
+def uses_ollama(profile):
+    return profile['models'] == 'ollama' or (profile['models'] == 'custom' and profile.get('search') == 'ollama')
+
+
+def model_service(profile, name, required, optional=()):
+    """One entry of a "custom" profile: which service and model do one job."""
+    value = profile.get(name)
+    if not isinstance(value, dict) or not set(required) <= set(value) <= {*required, *optional}:
+        allowed = ', '.join(optional)
+        raise ValueError(f'{name} needs ' + ', '.join(required) + (f', and may set {allowed}' if allowed else ''))
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:@+-]*', str(value['model'])):
+        raise ValueError('Supply plain model identifiers')
+    if 'base_url' in value and not re.fullmatch(r'https://[^\s@?#"\'$]+', str(value['base_url'])):
+        raise ValueError(f'{name} needs a base_url such as https://api.example.com/v1')
+    for number, least in (('dimension', 32), ('requests_per_minute', 0)):
+        if number in value and (type(value[number]) is not int or value[number] < least):
+            raise ValueError(f'{name} needs a whole number for {number}')
+    return value
+
+
+def custom_models(profile):
+    answers = model_service(profile, 'answers', ('base_url', 'model', 'key_file'), ('requests_per_minute',))
+    values = {'openai_base_url': answers['base_url'], 'answer_model': answers['model'],
+              'openai_requests_per_minute': answers.get('requests_per_minute', 0)}
+    secret = {'GRAPHMIND_OPENAI_API_KEY': key_text(answers['key_file'])}
+    if profile.get('search') == 'ollama':
+        values.update({key: value for key, value in MODELS['ollama'].items() if key.startswith('embedding_')})
+    else:
+        search = model_service(profile, 'search', ('model', 'dimension'), ('base_url', 'key_file'))
+        values.update(embedding_provider='openai', embedding_model=search['model'],
+                      embedding_model_id=search['model'], embedding_dimension=search['dimension'])
+        if ('base_url' in search) != ('key_file' in search):
+            raise ValueError('search on a service of its own needs both base_url and key_file')
+        if 'key_file' in search:
+            values['embedding_base_url'] = search['base_url']
+            secret['GRAPHMIND_EMBEDDING_API_KEY'] = key_text(search['key_file'])
+    if profile.get('ranking') is not None:
+        ranking = model_service(profile, 'ranking', ('base_url', 'model', 'key_file'))
+        values.update(reranker_provider='cohere', reranker_base_url=ranking['base_url'],
+                      reranker_model=ranking['model'])
+        secret['GRAPHMIND_RERANKER_API_KEY'] = key_text(ranking['key_file'])
+    return values, secret
+
+
 def model_settings(profile):
     """Settings for the chosen models, plus the API key when one is needed."""
     if profile['models'] not in MODELS:
-        raise ValueError('models must be bedrock, nvidia, ollama or diagnostic')
-    values = dict(MODELS[profile['models']])
+        raise ValueError('models must be bedrock, nvidia, ollama, custom or diagnostic')
+    values, secret = dict(MODELS[profile['models']]), {}
+    if profile['models'] == 'custom':
+        chosen, secret = custom_models(profile)
+        values.update(chosen)
+    elif any(profile.get(name) is not None for name in ('answers', 'search', 'ranking')):
+        raise ValueError('answers, search and ranking belong to custom models')
     for key in ('answer_model', 'embedding_model', 'reranker_model'):
         if profile.get(key) is not None:
             if not isinstance(profile[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:@+-]*', profile[key]):
@@ -114,7 +177,6 @@ def model_settings(profile):
         if profile['local_reranker'] is not True or profile['models'] != 'ollama':
             raise ValueError('local_reranker is true or false, and only with ollama models')
         values.update(reranker_provider='local', reranker_dir='/models/reranker')
-    secret = {}
     if profile['models'] == 'bedrock':
         values['bedrock_region'] = profile.get('bedrock_region') or 'us-west-2'
     if profile['models'] in KEYS:
@@ -125,6 +187,10 @@ def model_settings(profile):
         secret[setting] = key_text(profile[field])
     if profile.get('facts') is not None:  # Reads every uploaded passage with a model of its own.
         facts = profile['facts']
+        if facts is True:
+            return {**values, **facts_from_answers(profile, values)}, {
+                **secret, **({'GRAPHMIND_FACTS_API_KEY': secret['GRAPHMIND_OPENAI_API_KEY']}
+                             if 'GRAPHMIND_OPENAI_API_KEY' in secret else {})}
         names = {'base_url', 'model', 'key_file'}
         if not isinstance(facts, dict) or not names <= set(facts) <= names | {'requests_per_minute'}:
             raise ValueError('facts needs base_url, model and key_file, and may set requests_per_minute')
@@ -134,6 +200,20 @@ def model_settings(profile):
                       facts_requests_per_minute=facts.get('requests_per_minute', 0))
         secret['GRAPHMIND_FACTS_API_KEY'] = key_text(facts['key_file'])
     return values, secret
+
+
+def facts_from_answers(profile, values):
+    """Read facts with the model that answers."""
+    if profile['models'] == 'ollama':
+        return {'facts_provider': 'ollama'}
+    if values['answer_provider'] != 'openai':
+        raise ValueError('facts needs its own base_url, model and key_file with these models')
+    limit = values.get('openai_requests_per_minute', 0)
+    if limit == 1:
+        raise ValueError('facts needs a limit of at least 2 requests a minute')
+    # Both use one key, so they share its limit.
+    return {'facts_base_url': values['openai_base_url'], 'facts_model': values['answer_model'],
+            'facts_requests_per_minute': limit // 2, 'openai_requests_per_minute': limit - limit // 2}
 
 
 def endpoints(profile):
@@ -203,13 +283,16 @@ def render(profile, output):
     monitoring = profile.get('monitoring', False)
     if type(monitoring) is not bool:
         raise ValueError('monitoring must be true or false')
+    gpu = profile.get('gpu', False)
+    if type(gpu) is not bool or (gpu and not uses_ollama(profile)):
+        raise ValueError('gpu is true or false, and only for models on this computer')
     output = Path(output).resolve()
     if any(c in output.as_posix() for c in '\r\n\0$#\"\''):
         raise ValueError('Private output path cannot contain interpolation or controls')
     # A folder that is not named is created empty beside the private settings.
     folders = {key: directory(profile[key + '_dir']) if profile.get(key + '_dir') else output / key
                for key in ('models', 'imports')}
-    if profile['models'] == 'ollama' and any(
+    if uses_ollama(profile) and (profile.get('models_dir') or profile.get('local_reranker')) and any(
             not (folders['models'] / part).is_dir()
             for part in (('ollama', 'reranker') if profile.get('local_reranker') else ('ollama',))):
         raise ValueError('models_dir needs a retained ollama folder, and reranker if local_reranker is on')
@@ -259,10 +342,10 @@ def render(profile, output):
     reader_env = {key: value for key, value in values.items() if key != 'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'}
     admin_env = {key: values[key] for key in ('GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET', 'NEO4J_PASSWORD',
                                               'GRAPHMIND_REDIS_PASSWORD', *model_secret)}
-    private_models, reranking = profile['models'] == 'ollama', bool(profile.get('local_reranker'))
+    reranking = bool(profile.get('local_reranker'))
     compose = {
         'COMPOSE_PROJECT_NAME': project, 'GRAPHMIND_CONFIG_DIR': output.as_posix(),
-        'COMPOSE_PROFILES': 'redis,ollama' if private_models else 'redis',
+        'COMPOSE_PROFILES': 'redis,ollama' if uses_ollama(profile) else 'redis',
         'GRAPHMIND_REQUIREMENTS': 'local' if reranking else 'hosted',
         'GRAPHMIND_APP_MEMORY': '6g' if reranking else '2g',
         'GRAPHMIND_MODELS_DIR': folders['models'].as_posix(), 'GRAPHMIND_IMPORTS_DIR': folders['imports'].as_posix(),
@@ -272,7 +355,14 @@ def render(profile, output):
         'GRAPHMIND_PORT_B': place['ports'][1],
         'GRAPHMIND_ACME_EMAIL': place['email'], 'GRAPHMIND_SECRET_GID': str(gid),
     }
-    compose_files = ['compose.yaml', *(['compose.monitoring.yaml'] if monitoring else [])]
+    # Under Windows, Linux reaches the graphics card through a device of its own.
+    graphics = 'compose.gpu-wsl.yaml' if Path('/dev/dxg').exists() else 'compose.gpu.yaml'
+    compose_files = ['compose.yaml', *(['compose.monitoring.yaml'] if monitoring else []), *([graphics] if gpu else [])]
+    download = DOWNLOAD.format(
+        folder=shlex.quote((folders['models'] / 'ollama').as_posix()), image=OLLAMA_IMAGE,
+        models=' '.join(sorted({settings['embedding_model'],
+                                *([settings['answer_model']] if profile['models'] == 'ollama' else [])})),
+    ) if uses_ollama(profile) else ''
     return {
         'reader.toml': toml.encode(), 'reader.env': dotenv(reader_env),
         'host-admin.env': dotenv(admin_env), 'neo4j.env': dotenv({'NEO4J_AUTH': 'neo4j/' + values['NEO4J_PASSWORD']}),
@@ -282,16 +372,33 @@ def render(profile, output):
         **({'grafana-password': secrets.token_urlsafe(18).encode()} if monitoring else {}),
         'realm-import.json': (json.dumps(realm, indent=2) + '\n').encode(),
         'compose.env': dotenv(compose),
-        'gm': LAUNCHER.format(settings=shlex.quote((output / 'compose.env').as_posix()),
+        'gm': LAUNCHER.format(download=download, settings=shlex.quote((output / 'compose.env').as_posix()),
                               compose=' '.join('-f ' + shlex.quote((ROOT / 'deploy/docker' / name).as_posix())
                                                for name in compose_files)).encode(),
     }
 
 
-def quick_profile(models, key_file=None, models_dir=None, monitoring=False):
+def quick_profile(models, key_file=None, models_dir=None, monitoring=False, *, base_url=None, answer_model=None,
+                  search_model=None, dimension=None, facts=False, gpu=False):
     """The smallest profile: this computer only, with one choice of models."""
     profile = {'schema_version': 2, 'mode': 'local', 'models': models}
-    if key_file:
+    if models == 'custom':
+        if not (base_url and answer_model and key_file):
+            raise ValueError('custom models need --base-url, --answer-model and --key-file')
+        if bool(search_model) != bool(dimension):
+            raise ValueError('--search-model and --dimension go together')
+        profile['answers'] = {'base_url': base_url, 'model': answer_model, 'key_file': key_file}
+        # Without a search model there, one runs on this computer.
+        profile['search'] = {'model': search_model, 'dimension': dimension} if search_model else 'ollama'
+    elif base_url or search_model or dimension:
+        raise ValueError('--base-url, --search-model and --dimension are for custom models')
+    elif answer_model:
+        profile['answer_model'] = answer_model
+    if facts:
+        profile['facts'] = True
+    if gpu:
+        profile['gpu'] = True
+    if key_file and models != 'custom':
         if models not in KEYS:
             raise ValueError(f'{models} models need no key file')
         profile[KEYS[models][0]] = key_file
@@ -320,6 +427,8 @@ def prepare(profile, output):
     for key in ('models', 'imports'):
         if not profile.get(key + '_dir'):
             (output / key).mkdir()
+    if uses_ollama(profile) and not profile.get('models_dir'):
+        (output / 'models' / 'ollama').mkdir()
     place = endpoints(profile)
     report = {'schema_version': 2, 'project_name': profile.get('project_name', 'graphmind'), 'mode': profile['mode'],
               'models': profile['models'], 'configuration_directory': str(output),
@@ -334,17 +443,25 @@ def main():
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument('--models', choices=sorted(MODELS), help='quick setup on this computer')
     choice.add_argument('--profile', type=Path, help='JSON file for anything else; see profile.example.json')
-    parser.add_argument('--key-file', help='file holding only the API key, for bedrock or nvidia')
+    parser.add_argument('--key-file', help='file holding only the API key, for bedrock, nvidia or custom')
+    parser.add_argument('--base-url', help="address of any service that speaks the OpenAI API, for custom")
+    parser.add_argument('--answer-model', help='model that answers, instead of the usual one')
+    parser.add_argument('--search-model', help="that service's embedding model; without one, search runs here")
+    parser.add_argument('--dimension', type=int, help="how many numbers that model's vectors hold")
+    parser.add_argument('--facts', action='store_true', help='also connect facts across files; reads every passage')
+    parser.add_argument('--gpu', action='store_true', help="use this computer's NVIDIA graphics card, for ollama")
     parser.add_argument('--models-dir', help='retained models, for ollama')
     parser.add_argument('--monitoring', action='store_true', help='add Grafana charts on http://localhost:3000')
     args = parser.parse_args()
-    if args.profile and (args.key_file or args.models_dir or args.monitoring):
-        parser.error('Name key files, folders and monitoring inside the profile')
+    quick = {name: getattr(args, name) for name in ('key_file', 'models_dir', 'monitoring', 'base_url', 'answer_model',
+                                                    'search_model', 'dimension', 'facts', 'gpu')}
+    if args.profile and any(quick.values()):
+        parser.error('Put every other choice inside the profile')
     if sys.platform != 'linux':
         parser.error('Prepare real secrets on the Linux Docker host so directory modes/group ownership are enforced')
     try:
         profile = (json.loads(args.profile.read_text(encoding='utf-8-sig')) if args.profile
-                   else quick_profile(args.models, args.key_file, args.models_dir, args.monitoring))
+                   else quick_profile(args.models, **quick))
         result = prepare(profile, args.output)
     except FileExistsError:
         parser.exit(2, f'{args.output} already exists and was left alone; choose a new folder.\n')

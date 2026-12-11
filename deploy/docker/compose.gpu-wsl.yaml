@@ -1,0 +1,6 @@
+# The same under Windows, where Linux uses the card through Windows' own driver.
+services:
+  ollama:
+    devices: ["/dev/dxg:/dev/dxg"]
+    environment: {LD_LIBRARY_PATH: /usr/lib/wsl/lib}
+    volumes: ["/usr/lib/wsl:/usr/lib/wsl:ro"]

@@ -14,7 +14,7 @@ import yaml
 
 from graphmind.config import Settings
 from tests.support.paths import REPOSITORY
-from tools.docker_configuration import prepare, quick_profile, render
+from tools.docker_configuration import OLLAMA_IMAGE, prepare, quick_profile, render
 from tools.identity_configuration import render_realm
 
 DEPLOY = REPOSITORY / 'deploy/docker'
@@ -138,6 +138,110 @@ class DockerConfigurationTests(unittest.TestCase):
                 prepare({**self.profile, 'facts': wrong}, self.root / 'wrong-facts')
         prepare(self.profile, self.root / 'no-facts')
         self.assertEqual(self.load(self.root / 'no-facts').facts_api_key, '')
+
+    def custom(self, **values):
+        (self.root / 'model-key').write_text('fixture-model-key-value\n')
+        (self.root / 'other-key').write_text('fixture-other-key-value\n')
+        return {**{key: value for key, value in self.profile.items() if not key.startswith('bedrock')},
+                'models': 'custom', 'search': {'model': 'maker/search-1', 'dimension': 1536},
+                'answers': {'base_url': 'https://models.example.test/v1', 'model': 'maker/chat-1',
+                            'key_file': str(self.root / 'model-key')}, **values}
+
+    def test_any_compatible_service_can_answer_and_search(self):
+        prepare(self.custom(), self.root / 'one')
+        settings = self.load(self.root / 'one')
+        self.assertEqual((settings.answer_provider, settings.openai_base_url, settings.answer_model,
+                          settings.openai_api_key), ('openai', 'https://models.example.test/v1', 'maker/chat-1',
+                                                     'fixture-model-key-value'))
+        self.assertEqual((settings.embedding_provider, settings.embedding_model, settings.embedding_dimension,
+                          settings.embedding_api_key, settings.reranker_provider),
+                         ('openai', 'maker/search-1', 1536, '', 'none'))
+        self.assertEqual(settings.facts_api_key, '')
+        other = {'base_url': 'https://other.example.test/v1', 'key_file': str(self.root / 'other-key')}
+        prepare(self.custom(search={'model': 's', 'dimension': 256, **other}, ranking={'model': 'r', **other}),
+                self.root / 'three')
+        settings = self.load(self.root / 'three')
+        self.assertEqual((settings.embedding_base_url, settings.embedding_api_key, settings.reranker_provider,
+                          settings.reranker_base_url, settings.reranker_api_key, settings.reranker_model),
+                         ('https://other.example.test/v1', 'fixture-other-key-value', 'cohere',
+                          'https://other.example.test/v1', 'fixture-other-key-value', 'r'))
+        for name in ('reader.toml', 'compose.env', 'gm', 'preparation.json'):
+            self.assertNotIn('-key-value', (self.root / 'three' / name).read_text())
+
+    def test_a_service_without_search_is_joined_by_a_model_on_this_computer(self):
+        prepare(self.custom(search='ollama'), self.root / 'mixed')
+        settings = self.load(self.root / 'mixed')
+        self.assertEqual((settings.answer_provider, settings.embedding_provider, settings.embedding_dimension),
+                         ('openai', 'ollama', 1024))
+        self.assertIn('COMPOSE_PROFILES="redis,ollama"', (self.root / 'mixed/compose.env').read_text())
+        launcher = (self.root / 'mixed/gm').read_text()
+        self.assertIn('for model in bge-m3;', launcher)
+
+    def test_a_wrong_service_is_refused_before_anything_is_written(self):
+        good = self.custom()
+        for number, wrong in enumerate((
+                {'answers': None}, {'search': None}, {'search': 'elsewhere'}, {'answers': {**good['answers'], 'extra': 1}},
+                {'answers': {**good['answers'], 'base_url': 'http://models.example.test/v1'}},
+                {'answers': {**good['answers'], 'base_url': 'https://a@models.example.test'}},
+                {'answers': {**good['answers'], 'model': 'two words'}},
+                {'answers': {**good['answers'], 'requests_per_minute': True}},
+                {'search': {'model': 's', 'dimension': '1536'}}, {'search': {'model': 's', 'dimension': 8}},
+                {'search': {'model': 's', 'dimension': 256, 'base_url': 'https://other.example.test'}},
+                {'ranking': {'model': 'r'}}, {'models': 'nvidia'}, {'gpu': True}, {'gpu': 'yes'})):
+            output = self.root / f'wrong-{number}'
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                prepare({**good, **wrong}, output)
+            self.assertFalse(output.exists())
+
+    def test_the_answering_model_can_read_facts_too(self):
+        prepare(self.custom(facts=True, answers={**self.custom()['answers'], 'requests_per_minute': 25}),
+                self.root / 'facts')
+        settings = self.load(self.root / 'facts')
+        self.assertEqual((settings.facts_base_url, settings.facts_model, settings.facts_api_key),
+                         (settings.openai_base_url, settings.answer_model, settings.openai_api_key))
+        # One key has one limit, so the two share it.
+        self.assertEqual((settings.openai_requests_per_minute, settings.facts_requests_per_minute), (13, 12))
+        with self.assertRaises(ValueError):
+            prepare({**self.profile, 'facts': True}, self.root / 'bedrock-facts')
+        prepare({**self.custom(), 'models': 'ollama', 'answers': None, 'search': None, 'facts': True},
+                self.root / 'local-facts')
+        self.assertEqual(self.load(self.root / 'local-facts').facts_provider, 'ollama')
+
+    def test_models_on_this_computer_are_downloaded_into_a_private_folder(self):
+        with patch('tools.docker_configuration.os.getgid', create=True, return_value=1000), \
+                patch('tools.docker_configuration.secret_group', return_value=self.profile['secret_gid']):
+            prepare(quick_profile('ollama', answer_model='llama3.2:1b', gpu=True), self.root / 'here')
+        self.assertTrue((self.root / 'here/models/ollama').is_dir())
+        launcher = (self.root / 'here/gm').read_text()
+        self.assertIn('for model in bge-m3 llama3.2:1b;', launcher)
+        self.assertIn((self.root / 'here/models/ollama').as_posix(), launcher)
+        image = yaml.safe_load((DEPLOY / 'compose.yaml').read_text())['services']['ollama']['image']
+        self.assertIn(OLLAMA_IMAGE, image)
+        self.assertIn(OLLAMA_IMAGE, launcher)
+        self.assertNotIn('download-models ]', render(self.profile, self.root / 'x')['gm'].decode())
+
+    def test_the_graphics_card_is_used_only_when_asked_for(self):
+        local = {**self.custom(), 'models': 'ollama', 'answers': None, 'search': None}
+        self.assertNotIn(b'compose.gpu', render(local, self.root / 'x')['gm'])
+        for windows, name in ((True, b'compose.gpu-wsl.yaml'), (False, b'compose.gpu.yaml')):
+            with patch('tools.docker_configuration.Path.exists', return_value=windows):
+                self.assertIn(name, render({**local, 'gpu': True}, self.root / 'x')['gm'])
+            compose = yaml.safe_load((DEPLOY / name.decode()).read_text())
+            self.assertEqual(list(compose['services']), ['ollama'])
+
+    def test_quick_setup_of_any_service(self):
+        key = str(self.root / 'model-key')
+        profile = quick_profile('custom', key, base_url='https://models.example.test/v1', answer_model='m',
+                                search_model='s', dimension=768, facts=True)
+        self.assertEqual((profile['answers']['key_file'], profile['search'], profile['facts']),
+                         (key, {'model': 's', 'dimension': 768}, True))
+        self.assertEqual(quick_profile('custom', key, base_url='https://x.test', answer_model='m')['search'], 'ollama')
+        for values in ({'base_url': 'https://x.test'}, {'base_url': 'https://x.test', 'answer_model': 'm',
+                                                        'search_model': 's'}):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                quick_profile('custom', key, **values)
+        with self.assertRaises(ValueError):
+            quick_profile('nvidia', key, base_url='https://x.test')
 
     def test_private_models_select_the_model_server_and_reranking_the_larger_image(self):
         (self.root / 'weights' / 'ollama').mkdir(parents=True)
