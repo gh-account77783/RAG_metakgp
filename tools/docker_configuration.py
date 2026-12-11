@@ -29,11 +29,12 @@ MODELS = {
                 'answer_model': 'us.anthropic.claude-haiku-5-5', 'answer_max_retries': 2},
     # NVIDIA's hosted models, which allow 30 requests a minute. They think before they
     # answer, and a smaller output limit can run out before the answer starts.
+    # Four retries wait half a minute in all, which outlasts most busy spells.
     'nvidia': {'openai_base_url': 'https://integrate.api.nvidia.com/v1', 'openai_requests_per_minute': 28,
                'embedding_provider': 'openai', 'embedding_model': 'nvidia/nemotron-3.5-embed-1b',
                'embedding_dimension': 2048, 'reranker_provider': 'nvidia',
                'reranker_model': 'nvidia/nemotron-3.5-rerank-1b', 'answer_provider': 'openai',
-               'answer_model': 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'answer_max_retries': 2,
+               'answer_model': 'nvidia/nemotron-3.5-super-vl-120b-a12b', 'answer_max_retries': 4,
                'answer_timeout_seconds': 120, 'answer_max_output_tokens': 16384},
     # Everything on this machine, from a retained models folder.
     'ollama': {'embedding_provider': 'ollama', 'embedding_model': 'bge-m3', 'embedding_dimension': 1024,
