@@ -6,10 +6,13 @@ import time
 import uuid
 from dataclasses import replace
 from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
 
 from ...errors import (
     EngineUnavailableError, GraphMindError, QueryCancelledError, QueryCapacityError, RetryableQueryError,
 )
+from ...locking import exclusive_file_lock
 from ...metadata import MetadataStore
 from ...providers import AnswerProvider
 from ...sources import SourceService
@@ -34,9 +37,11 @@ class AnswerService:
         queue_timeout: float = 1.0,
         sources: SourceService | None = None,
         check_answers: bool = True,
+        question_lock: Path | None = None,
     ) -> None:
         self.metadata = metadata
         self.check_answers = check_answers
+        self.question_lock = question_lock  # Held while answering, so that background reading waits.
         self.retrieval = retrieval
         self.provider = provider
         self.sources = sources or SourceService(metadata)
@@ -171,7 +176,13 @@ class AnswerService:
         finally:
             self._capacity.release()
 
-    def query_with_evidence(
+    def query_with_evidence(self, question: str, **options: Any) -> tuple[QueryResult, tuple[Evidence, ...]]:
+        if self.question_lock is None:
+            return self._query_with_evidence(question, **options)
+        with exclusive_file_lock(self.question_lock, wait=0.2):  # Another question may hold it already.
+            return self._query_with_evidence(question, **options)
+
+    def _query_with_evidence(
         self, question: str, *, cancel_event: threading.Event | None = None,
         context: QueryContext | None = None, remove_unsupported: bool = False,
     ) -> tuple[QueryResult, tuple[Evidence, ...]]:

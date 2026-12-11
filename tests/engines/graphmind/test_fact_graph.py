@@ -1,4 +1,5 @@
 """Facts read from documents: saved in every store, removed with their file, and never shown to the wrong caller."""
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -8,6 +9,7 @@ from graphmind.access import Access
 from graphmind.embeddings import HashEmbedding
 from graphmind.errors import ConfigurationError, EmbeddingUnavailableError, ProviderResponseError, ProviderUnavailableError, RetryableQueryError
 from graphmind.http_client import HttpStatusError
+from graphmind.locking import exclusive_file_lock
 from graphmind.providers import ExtractiveProvider, GroundedProvider
 from graphmind.rag.components.contracts import Chunk, SearchHit
 from graphmind.rag.graphmind.connections import page_rank
@@ -106,6 +108,46 @@ class BuildingTests(FactCase):
         self.assertEqual(record, vector)
         self.assertEqual(record, graph)
         self.assertTrue(app.audit_manifest().available)
+
+    def test_on_one_computer_questions_go_first(self):
+        order = []
+
+        class Provider(ExtractiveProvider):
+            def _complete(self, *_):
+                order.append("read")
+                return '{"facts": []}'
+        chunk = Chunk("c", "v", "d", 0, PEOPLE, "line 1", 0, 0)
+        ModelFacts(Provider(), lambda: order.append("turn")).facts(chunk, "people.txt")
+        self.assertEqual(order, ["turn", "read"])
+        lock = self.root / "question.lock"
+        app = self.start()
+        app.answers.question_lock = lock
+
+        def answering(*_, **__):
+            with exclusive_file_lock(lock) as free:
+                order.append(free)
+            return []
+        with patch.object(app.answers, "_retrieve", answering):
+            app.answers.query_with_evidence("Who is Ravi?")
+        with exclusive_file_lock(lock) as free:
+            self.assertEqual((order[-1], free), (False, True))
+
+    def test_a_model_on_this_computer_needs_no_key(self):
+        local = make_settings(self.root, retrieval_profile="hybrid", reranker_provider="none", embedding_dimension=256,
+                              answer_provider="ollama", answer_mode="local", answer_model="qwen3:4b",
+                              ollama_base_url="http://127.0.0.1:11434", facts_provider="ollama")
+        embedding = HashEmbedding(256)
+        app = GraphMindApplication(local, vector=MemoryVectorStore(embedding), graph=MemoryGraphStore(),
+                                   hybrid_vector=MemoryVectorStore(embedding),
+                                   fact_vector=MemoryVectorStore(embedding), name_vector=MemoryVectorStore(embedding))
+        self.addCleanup(app.close)
+        provider = app.facts.model.provider
+        self.assertEqual((provider.mode, provider.model, provider.inference_lock),
+                         ("local", "qwen3:4b", app.inference.lock_path))
+        self.assertTrue(provider.inference_wait and app.answers.provider.inference_wait)
+        self.assertIsNotNone(app.answers.question_lock)
+        with self.assertRaises(ConfigurationError):
+            replace(local, answer_provider="openai", openai_base_url="https://models.example.test/v1").validate()
 
     def test_nothing_happens_without_a_model(self):
         app = self.start(facts_model=None)

@@ -8,6 +8,7 @@ import hashlib
 import math
 import re
 import threading
+import time
 from collections.abc import Sequence
 from typing import Any, Protocol
 
@@ -115,6 +116,7 @@ class OllamaEmbedding:
         self._identity: tuple[str, str] | None = None
         self._identity_lock = threading.RLock()
         self.inference_lock = None
+        self.inference_wait = 0.0  # Seconds to let another local model finish first.
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -232,8 +234,10 @@ class OllamaEmbedding:
         for start in range(0, len(texts), self.batch_size):
             batch = list(texts[start : start + self.batch_size])
             self._resolve_identity()
+            if start and self.inference_lock is not None:
+                time.sleep(0.1)  # A long document lets a waiting question go first.
             try:
-                with (exclusive_file_lock(self.inference_lock) if self.inference_lock is not None
+                with (exclusive_file_lock(self.inference_lock, wait=self.inference_wait) if self.inference_lock is not None
                       else nullcontext(True)) as acquired:
                     if not acquired:
                         raise QueryCapacityError("Another local inference operation is running; retry")

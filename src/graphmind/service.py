@@ -17,6 +17,7 @@ from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaE
 from .files import FileStore, PrivateFileStore
 from .ingestion import IngestionService
 from .jobs import DurableJobExecutor
+from .locking import exclusive_file_lock
 from .metadata import MetadataStore
 from .shared_state import AnswerCache, connect
 from .sources import SourceService
@@ -36,6 +37,11 @@ from .rag.components.pipeline import AnswerService
 from .rag.graphmind.engine import RetrievalService
 from .rag.components.vector_store import ChromaVectorStore, VectorStore
 from .rag.graphmind.reference_graph import GraphStore, Neo4jGraphStore
+
+
+# Models on this computer run one at a time, so each waits this many seconds for the others.
+LOCAL_MODEL_WAIT = 120.0
+QUESTION_LOCK = ".question.lock"
 
 
 def bedrock_client(settings: Settings) -> BedrockClient:
@@ -111,8 +117,16 @@ def build_answer_provider(settings: Settings, inference_lock: Path | None) -> An
     )
 
 
-def build_fact_model(settings: Settings) -> FactModel | None:
+def build_fact_model(settings: Settings, inference_lock: Path | None = None) -> FactModel | None:
     """Reading facts has its own key and request limit, so that it never slows a question down."""
+    if settings.facts_provider == "ollama":
+        provider = build_answer_provider(settings, inference_lock)
+        provider.inference_wait = LOCAL_MODEL_WAIT
+
+        def take_turn() -> None:
+            with exclusive_file_lock(settings.data_dir / QUESTION_LOCK, wait=LOCAL_MODEL_WAIT):
+                pass
+        return ModelFacts(provider, take_turn)
     if not settings.facts_api_key:
         return None
     limit = settings.facts_requests_per_minute
@@ -166,11 +180,13 @@ class GraphMindApplication:
         self.indexes = IndexRepository(self.metadata, self.sources)
         self.artifacts = DerivedArtifactStore(settings.data_dir, self.indexes)
         self.inference = LocalInference(settings.data_dir)
+        self.inference.wait = LOCAL_MODEL_WAIT
         self.use_model_admission = settings.retrieval_profile == "hybrid" or any(
             engine != "graphmind" for engine in settings.enabled_engines)
         if (self.use_model_admission and isinstance(self.embedding, OllamaEmbedding)
                 and urlparse(settings.embedding_base_url).hostname in {"127.0.0.1", "localhost", "::1"}):
             self.embedding.inference_lock = self.inference.lock_path
+            self.embedding.inference_wait = LOCAL_MODEL_WAIT
         self.extractor = extractor or IsolatedExtractor(settings)
         self.extractor.cleanup_abandoned()
         self.vector = vector or build_vector_store(settings, self.embedding)
@@ -193,7 +209,7 @@ class GraphMindApplication:
                 self.metadata, fact_vector or build_vector_store(settings, self.embedding, kind="facts"),
                 name_vector or build_vector_store(settings, self.embedding, kind="names"),
                 self.graph, self.installation_id,
-                (facts_model or build_fact_model(settings)) if settings.graph_search else None)
+                (facts_model or build_fact_model(settings, self.inference.lock_path)) if settings.graph_search else None)
         self.ingestion = IngestionService(
             settings,
             self.metadata,
@@ -238,6 +254,7 @@ class GraphMindApplication:
             settings, self.inference.lock_path if self.use_model_admission else None)
         if self.use_model_admission and isinstance(selected_provider, OllamaProvider):
             selected_provider.inference_lock = self.inference.lock_path
+            selected_provider.inference_wait = LOCAL_MODEL_WAIT
         if self.hybrid is not None and settings.graph_search:
             chooser = selected_provider
             if getattr(chooser, "max_retries", 0) > 1:  # The answer should not wait long for an optional step.
@@ -271,6 +288,7 @@ class GraphMindApplication:
             queue_timeout=settings.query_queue_timeout_seconds,
             sources=self.sources,
             check_answers=settings.answer_check,
+            question_lock=settings.data_dir / QUESTION_LOCK if settings.facts_provider == "ollama" else None,
         )
 
     def readiness(self):

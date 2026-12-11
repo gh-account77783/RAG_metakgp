@@ -6,7 +6,7 @@ Neo4j the connections, both by id, because their write logs outlive a deletion.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import hashlib
 import json
@@ -62,11 +62,14 @@ class FactModel(Protocol):
 class ModelFacts:
     """Asks a language model for one passage's facts."""
 
-    def __init__(self, provider: Any) -> None:
+    def __init__(self, provider: Any, take_turn: Callable[[], None] | None = None) -> None:
         self.provider = provider
+        self.take_turn = take_turn  # On one computer, questions go first.
 
     def facts(self, chunk: Chunk, title: str) -> list[Any]:
         user = json.dumps({"source": title, "location": chunk.locator, "passage": chunk.text}, ensure_ascii=False)
+        if self.take_turn is not None:
+            self.take_turn()
         reply = self.provider._complete(INSTRUCTIONS, user, SCHEMA)
         try:
             found = json.loads(re.sub(r"^\s*```(?:json)?|```\s*$", "", reply))["facts"]

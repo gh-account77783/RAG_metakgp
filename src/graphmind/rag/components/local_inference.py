@@ -50,6 +50,7 @@ class LocalInference:
         self.lock_path = data_dir / ".inference.lock"
         self.timeout = timeout
         self.threads = threads
+        self.wait = 0.0  # Seconds to let another local model finish first.
 
     def run(self, operation: str, payload: dict, *, timeout: float | None = None) -> dict:
         limit = self.timeout if timeout is None else timeout
@@ -58,7 +59,7 @@ class LocalInference:
         request = json.dumps({"operation": operation, "threads": self.threads, **payload}, allow_nan=False)
         if len(request.encode("utf-8")) > 4 * 1024 * 1024:
             raise DependencyUnavailableError("Local inference input exceeds its limit")
-        with exclusive_file_lock(self.lock_path) as acquired:
+        with exclusive_file_lock(self.lock_path, wait=self.wait) as acquired:
             if not acquired:
                 raise QueryCapacityError("Another local inference operation is running; retry")
             environment = IsolatedExtractor._worker_environment()

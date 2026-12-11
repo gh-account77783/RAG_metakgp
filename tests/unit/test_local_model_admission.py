@@ -1,6 +1,8 @@
 """Shared local model transport and resource admission contracts."""
 from pathlib import Path
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -69,3 +71,21 @@ class LocalModelAdmissionTests(unittest.TestCase):
             self.assertEqual(transport.body["keep_alive"], "0")
             provider.select_nodes("Interval?", [{"node_id": "section1"}])
             self.assertEqual(transport.body["keep_alive"], "0")
+            # A model in use is waited for, within limits.
+            provider.inference_wait = embedding.inference_wait = 5.0
+            for request in (lambda: provider.select_nodes("Interval?", [{"node_id": "section1"}]),
+                            lambda: embedding.embed("Original source text")):
+                held, calls = threading.Event(), transport.post_calls
+
+                def hold():
+                    with exclusive_file_lock(inference.lock_path):
+                        held.set()
+                        time.sleep(0.3)
+                other = threading.Thread(target=hold)
+                other.start()
+                held.wait()
+                started = time.monotonic()
+                request()
+                self.assertGreater(time.monotonic() - started, 0.2)
+                self.assertEqual(transport.post_calls, calls + 1)
+                other.join()

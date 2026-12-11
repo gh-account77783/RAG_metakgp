@@ -61,6 +61,7 @@ _ENV_KEYS = {
     "GRAPHMIND_RETRIEVAL_SEED_LIMIT": "retrieval_seed_limit",
     "GRAPHMIND_RETRIEVAL_PROFILE": "retrieval_profile",
     "GRAPHMIND_GRAPH_SEARCH": "graph_search",
+    "GRAPHMIND_FACTS_PROVIDER": "facts_provider",
     "GRAPHMIND_FACTS_BASE_URL": "facts_base_url",
     "GRAPHMIND_FACTS_API_KEY": "facts_api_key",
     "GRAPHMIND_FACTS_MODEL": "facts_model",
@@ -236,6 +237,7 @@ class Settings:
     openai_requests_per_minute: int = 0  # 0 means unlimited.
     # Reading facts in uploaded files, for search through connections. Off until it has its own key.
     graph_search: bool = True  # Off: nothing new is read, and questions do not use what was.
+    facts_provider: str = "openai"  # Or "ollama", for a model on this computer, which needs no key.
     facts_base_url: str = ""  # Any OpenAI-compatible service.
     facts_api_key: str = field(default="", repr=False)
     facts_model: str = ""
@@ -441,6 +443,10 @@ class Settings:
         if (self.reranker_provider == "nvidia"
                 and urlparse(self.openai_base_url).hostname != "integrate.api.nvidia.com"):
             raise ConfigurationError("The nvidia reranker requires NVIDIA's openai_base_url")
+        if self.facts_provider not in {"openai", "ollama"}:
+            raise ConfigurationError("facts_provider must be 'openai' or 'ollama'")
+        if self.facts_provider == "ollama" and (self.answer_provider, self.answer_mode) != ("ollama", "local"):
+            raise ConfigurationError("Reading facts with Ollama needs answers from Ollama on this computer")
         if self.facts_api_key:
             if not self.facts_model.strip() or self.facts_requests_per_minute < 0:
                 raise ConfigurationError("Reading facts needs a facts_model and a valid request limit")
@@ -677,6 +683,7 @@ class Settings:
             "openai_api_key": "<configured>" if self.openai_api_key else "<missing>",
             "openai_requests_per_minute": self.openai_requests_per_minute,
             "graph_search": self.graph_search,
+            "facts_provider": self.facts_provider,
             "facts_base_url": self.facts_base_url,
             "facts_api_key": "<configured>" if self.facts_api_key else "<missing>",
             "facts_model": self.facts_model,

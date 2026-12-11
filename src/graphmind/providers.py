@@ -508,6 +508,7 @@ class OllamaProvider(GroundedProvider):
         self.sleep = sleep
         self.call_count = 0
         self.inference_lock = inference_lock
+        self.inference_wait = 0.0  # Seconds to let another local model finish first.
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -519,7 +520,8 @@ class OllamaProvider(GroundedProvider):
         if self.mode == "local":
             body = {**body, "options": {**body.get("options", {}), "num_ctx": self.local_context_tokens}}
         lock = self.inference_lock if self.mode == "local" else None
-        with (exclusive_file_lock(lock) if lock is not None else nullcontext(True)) as acquired:
+        with (exclusive_file_lock(lock, wait=self.inference_wait) if lock is not None
+              else nullcontext(True)) as acquired:
             if not acquired:
                 raise QueryCapacityError("Another local inference operation is running; retry")
             if lock is not None:
