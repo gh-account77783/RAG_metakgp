@@ -201,6 +201,7 @@ class Neo4jGraphStore:
                 self.uri,
                 auth=(self.username, self.password),
                 connection_timeout=5.0,
+                notifications_min_severity="OFF",  # It warns about every kind of link nobody has made yet.
             )
             return self._driver
         except Exception as exc:

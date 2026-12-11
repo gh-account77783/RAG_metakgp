@@ -18,6 +18,7 @@ import unicodedata
 import uuid
 
 from ...errors import GraphMindError, JobLeaseError, ProviderResponseError
+from ...http_client import HttpStatusError
 from ...metadata import MetadataStore, utc_after, utc_now
 from ..components.contracts import Chunk, Job, JobStatus
 from ..components.vector_store import VectorStore
@@ -118,6 +119,13 @@ class Fact:
         return f"{self.subject} {self.relation} {self.object}"
 
 
+def refused(problem: GraphMindError) -> bool:
+    """Whether a service will never accept this, rather than being unavailable for now."""
+    cause = problem.__cause__
+    return (isinstance(cause, HttpStatusError) and 400 <= cause.status < 500
+            and cause.status not in {401, 403, 404, 408, 429})
+
+
 def marks(values: Sequence[Any]) -> str:
     return ",".join("?" for _ in values)
 
@@ -206,7 +214,14 @@ class FactGraph:
         """Read a few passages. A model or store that is unavailable is tried again later."""
         delay = 0
         try:
-            self._step(job)
+            rows = self._pending(job)
+            try:
+                self._read(job, rows)
+            except GraphMindError as exc:
+                if not refused(exc):
+                    raise
+                for row in rows:
+                    self._read_alone(job, row)
         except JobLeaseError:
             raise
         except GraphMindError as exc:
@@ -214,13 +229,24 @@ class FactGraph:
             delay = RETRY_SECONDS
         self.queue(job, delay=delay)
 
-    def _step(self, job: Job) -> None:
+    def _pending(self, job: Job) -> list[sqlite3.Row]:
         with self.metadata.connection() as connection:
-            rows = connection.execute(
+            return connection.execute(
                 """SELECT c.*, d.display_name FROM fact_passages p JOIN chunks c ON c.chunk_id=p.chunk_id
                    JOIN documents d ON d.active_version_id=p.version_id AND d.deleted_at IS NULL
                    WHERE p.version_id=? AND p.status='pending' ORDER BY p.rowid LIMIT ?""",
                 (job.version_id, PASSAGES_A_STEP)).fetchall()
+
+    def _read_alone(self, job: Job, row: sqlite3.Row) -> None:
+        try:
+            self._read(job, [row])
+        except GraphMindError as exc:
+            if not refused(exc):
+                raise
+            log.warning("A passage's facts were refused (%s); going on without them", exc.code)
+            self._save(job, [], {str(row["chunk_id"]): "failed"})
+
+    def _read(self, job: Job, rows: Sequence[sqlite3.Row]) -> None:
         if self.model is None or not rows:
             return
         facts: list[Fact] = []

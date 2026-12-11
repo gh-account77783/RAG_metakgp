@@ -7,6 +7,7 @@ from unittest.mock import patch
 from graphmind.access import Access
 from graphmind.embeddings import HashEmbedding
 from graphmind.errors import ConfigurationError, EmbeddingUnavailableError, ProviderResponseError, ProviderUnavailableError, RetryableQueryError
+from graphmind.http_client import HttpStatusError
 from graphmind.providers import ExtractiveProvider, GroundedProvider
 from graphmind.rag.components.contracts import Chunk, SearchHit
 from graphmind.rag.graphmind.connections import page_rank
@@ -167,6 +168,24 @@ class BuildingTests(FactCase):
         record, vector, graph = self.stored(app)
         self.assertTrue(record == vector == graph)
         self.assertTrue(app.audit_manifest().available)
+
+    def test_a_passage_the_service_refuses_does_not_block_the_rest(self):
+        app = self.start(chunk_size=60)
+        self.model.known = {**KNOWN, "Orion site is BADNAME.": [("Orion site", "is", "BADNAME")]}
+        real = app.facts.name_vector.upsert_version
+
+        def upsert(installation, chunks):
+            if any("BADNAME" in chunk.text for chunk in chunks):
+                raise EmbeddingUnavailableError("refused") from HttpStatusError(422)
+            return real(installation, chunks)
+        with patch.object(app.facts.name_vector, "upsert_version", side_effect=upsert):
+            self.upload(app, "notes.txt", f"{PEOPLE}\n\nThis Orion site is BADNAME.\n\n{TEAMS}\n\nNothing else to see here.")
+            self.drain(app)
+        self.assertEqual({row[0] for row in self.rows(app, "SELECT object FROM facts")}, {"Payments team", "Asha"})
+        self.assertEqual(app.facts.progress()["failed"], 1)
+        self.assertEqual(app.facts.progress()["pending"], 0)
+        record, vector, graph = self.stored(app)
+        self.assertTrue(record == vector == graph)
 
     def test_stores_that_differ_are_a_fault(self):
         app = self.start()
