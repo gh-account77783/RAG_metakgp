@@ -2,5 +2,6 @@
 services:
   ollama:
     devices: ["/dev/dxg:/dev/dxg"]
-    environment: {LD_LIBRARY_PATH: /usr/lib/wsl/lib, OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: q8_0}
+    environment: {LD_LIBRARY_PATH: /usr/lib/wsl/lib, OLLAMA_FLASH_ATTENTION: "1", OLLAMA_KV_CACHE_TYPE: q8_0,
+                  OLLAMA_MAX_LOADED_MODELS: "2"}
     volumes: ["/usr/lib/wsl:/usr/lib/wsl:ro"]
