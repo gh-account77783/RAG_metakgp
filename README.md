@@ -13,10 +13,11 @@ You need Linux, or Windows 11 with Ubuntu; about 8 GB of free memory; and:
   restart if asked, and open Ubuntu. Type everything below there.
 - **Docker** with Compose 2.24 or newer:
   [install it](https://docs.docker.com/engine/install/ubuntu/).
-- **A model key**, for real answers: a trial key from
-  [build.nvidia.com](https://build.nvidia.com), or an Amazon Bedrock key. Passages
-  from your documents are sent to that service, so start with something that is
-  not private.
+- **A model**, for real answers. Either a key: a trial key from
+  [build.nvidia.com](https://build.nvidia.com), an Amazon Bedrock key, or one for
+  any service that speaks the OpenAI API. Passages from your documents are sent to
+  that service, so start with something that is not private. Or, with 16 GB of
+  memory and preferably an NVIDIA graphics card, a model on your own computer.
 
 ```sh
 git clone https://github.com/gh-account77783/RAG_metakgp.git ~/graphmind-source

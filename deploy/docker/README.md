@@ -16,12 +16,63 @@ bounded development results, not production or release qualification.
 | --- | --- | --- |
 | `bedrock` | Amazon Bedrock | A file holding only a Bedrock API key. Passages from your documents are sent to AWS. |
 | `nvidia` | NVIDIA's hosted models | A file holding only an NVIDIA API key. Passages are sent to NVIDIA. Its free keys allow 30 requests a minute and are meant for trials: check the terms before real use. |
-| `ollama` | A model on this machine | `models_dir` with an `ollama` folder holding `bge-m3` and the answer model (`qwen3:4b` by default). Plan for 16 GB of memory. |
+| `ollama` | A model on this machine | About 12 GB of downloads and 16 GB of memory. See [models on this computer](#models-on-this-computer). |
+| `custom` | Any other service that speaks the OpenAI API | Its address, model names and key. See [any other service](#any-other-service). Passages are sent to it. |
 | `diagnostic` | No model; quotes passages | Nothing. Checks an installation without keys or cost. |
 
-With `ollama`, `"local_reranker": true` adds a more careful ranking step. It
+After starting, check that every model works. This sends each one a small question:
+
+```sh
+gm admin models
+```
+
+### Models on this computer
+
+```sh
+python3 tools/docker_configuration.py --models ollama --gpu ~/graphmind
+~/graphmind/gm download-models
+~/graphmind/gm up -d --build
+```
+
+Nothing is sent to anyone. `--gpu` uses an NVIDIA graphics card. Under Windows it
+needs only Windows' own driver; on a Linux machine, where it has not been tried
+yet, it needs NVIDIA's Container Toolkit. Without a card, leave it out and expect
+minutes for each answer. `--answer-model` picks another [Ollama model](https://ollama.com/library)
+than `qwen3:4b`. One model runs at a time, and questions go before background work.
+
+To use models already downloaded, name a folder holding an `ollama` folder with
+`--models-dir`.
+
+With `ollama`, `"local_reranker": true` in a profile adds a more careful ranking step. It
 needs a verified `reranker` folder in `models_dir` and a much larger image, and
 on a laptop processor it took minutes per answer.
+
+### Any other service
+
+```sh
+python3 tools/docker_configuration.py --models custom --key-file ~/model.key \
+  --base-url https://api.example.com/v1 --answer-model chat-model \
+  --search-model embedding-model --dimension 1536 ~/graphmind
+```
+
+`--dimension` is how many numbers the embedding model's vectors hold; the
+service's documentation says. Leave out `--search-model` and `--dimension` for a
+service that has no embedding model, and searching runs on this computer.
+
+A profile can use a different service for each job:
+
+```json
+"models": "custom",
+"answers": {"base_url": "https://api.example.com/v1", "model": "chat-model",
+            "key_file": "/srv/graphmind-private/key", "requests_per_minute": 60},
+"search": {"base_url": "https://search.example.com/v1", "model": "embedding-model", "dimension": 1024,
+           "key_file": "/srv/graphmind-private/search-key"},
+"ranking": {"base_url": "https://rank.example.com/v1", "model": "rerank-model",
+            "key_file": "/srv/graphmind-private/ranking-key"}
+```
+
+`ranking` is optional and takes any service with Cohere's `/rerank` format.
+Changing the embedding model later means uploading every document again.
 
 ## Install
 
@@ -47,7 +98,7 @@ package is checked against a recorded hash.
 
 Optional profile fields: `project_name`, `secret_gid`, `models_dir`, `imports_dir`, `answer_model`,
 `embedding_model`, `reranker_model`, `bedrock_region`, `google_file`,
-`smtp_file`, `monitoring`, `facts`, and `signup`. Public registration is off unless `signup` is true,
+`smtp_file`, `monitoring`, `facts`, `gpu`, and `signup`. Public registration is off unless `signup` is true,
 which also needs `smtp_file`.
 
 ## Apps and people
@@ -60,7 +111,8 @@ gm admin apps disable invoices                         # ends its access at once
 
 An app sees only its own documents. A person sees only the shared documents, and
 an administrator sees everything. After signing in on the web, administrators add
-and delete documents on the **Documents** page. An MCP client has the rights of
+and delete documents on the **Documents** page; the **Admin** page shows whether
+everything works, which models are in use, and who may sign in. An MCP client has the rights of
 whoever signed in. See [authentication and MCP](../../documentation/AUTH_AND_MCP.md).
 
 See the [API guide](../../documentation/API.md) and the
@@ -85,7 +137,8 @@ file to another. Name it in the profile:
           "key_file": "/srv/graphmind-private/facts-key", "requests_per_minute": 60}
 ```
 
-It may be any OpenAI-compatible service. **Every passage you upload is sent to
+It may be any OpenAI-compatible service. `--facts`, or `"facts": true`, uses the
+model that answers instead, including one on this computer. **Every passage you upload is sent to
 it**, about one request for each, so check its price first. A file can be searched
 at once; its facts follow in the background. They are deleted with their file.
 

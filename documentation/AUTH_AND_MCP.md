@@ -53,6 +53,7 @@ waiting state and service errors are never labelled successful abstention.
 | `POST /auth/refresh`, `POST /logout` | GraphMind → Keycloak | Requires Origin+CSRF; rotates or revokes credentials. |
 | `POST /api/search`, `POST /api/ask` | GraphMind | Requires a current verified active account. |
 | `POST /api/documents` | GraphMind | Lists the documents this person may see. Requires Origin+CSRF, like every `/api` route. |
+| `POST /api/admin` | GraphMind | Administrators only. Shows the state of the installation, its models, and who may sign in, from a list the host commands save: this server cannot ask Keycloak for accounts. |
 | `POST /api/upload`, `POST /api/documents/delete` | GraphMind | Administrators only. The size limit applies while the file streams in. |
 | `/v1/*` | GraphMind | App API: needs a bearer token, checked before the body is read and again before the response. |
 | `GET /documents/{opaque-id}` | GraphMind | Returns active-version plain text, or renewal UI before any content when access expired. |
