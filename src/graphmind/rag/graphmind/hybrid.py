@@ -14,7 +14,7 @@ from ..components.artifacts import DerivedArtifactStore
 from ..components.contracts import Evidence, Job
 from ..components.index_contracts import IndexInventory, IndexRecipe, IndexStatus
 from ..components.indexes import IndexRepository
-from ..components.ranking import reciprocal_rank_fusion
+from ..components.ranking import KEYWORD_SHARE, blend_by_score
 from ..components.vector_store import VectorStore
 from .lexical import LexicalIndex
 from .reference_graph import GraphStore
@@ -43,9 +43,9 @@ class HybridGraphMind:
         return {"profile": "hybrid", "index_recipe": self.recipe().fingerprint,
                 "reranker": (self.reranker.identity() if hasattr(self.reranker, "identity")
                              else {"implementation": type(self.reranker).__name__}),
-                "candidate_limit": 50, "rrf_k": 60, "min_relevance": self.min_relevance,
+                "candidate_limit": 50, "keyword_share": KEYWORD_SHARE, "min_relevance": self.min_relevance,
                 "reference_hops": 1, "per_source_evidence_share": 0.5,
-                "query_recipe": "plain-question-continued-passages-v7"}
+                "query_recipe": "plain-question-continued-passages-v8"}
 
     @staticmethod
     def _diverse(items, *, limit: int, key):
@@ -175,8 +175,7 @@ class HybridGraphMind:
         lexical = self.lexical.search(search_query, index_ids=identifiers, limit=50)
         dense = [item for item in self.vector.search(self.installation_id, search_query, 50, active_version_ids=identifiers)
                  if item.score >= self.min_vector_score]
-        fused = reciprocal_rank_fusion([item.chunk_id for item in lexical],
-                                        [item.chunk_id for item in dense], limit=50)
+        fused = blend_by_score(dense, lexical, limit=50)
         owners = self.lexical.owners(fused, index_ids=identifiers)
         if set(fused) - set(owners):
             raise ManifestUnavailableError("Retrieval cache and dense inventory differ")

@@ -11,9 +11,11 @@ from graphmind.embeddings import HashEmbedding
 from graphmind.providers import ExtractiveProvider
 from graphmind.service import GraphMindApplication
 from graphmind.storage import MemoryGraphStore, MemoryVectorStore
+from graphmind.rag.components.bedrock import NoReranker
 from graphmind.rag.components.artifacts import DerivedArtifactStore
 from graphmind.rag.components.index_contracts import IndexRecipe
-from graphmind.rag.components.ranking import reciprocal_rank_fusion
+from graphmind.rag.components.contracts import SearchHit
+from graphmind.rag.components.ranking import blend_by_score
 from graphmind.rag.graphmind.hybrid import HybridGraphMind
 from graphmind.rag.graphmind.lexical import LexicalIndex
 from tests.unit.test_ingestion_lifecycle import make_app, make_settings, run_submission
@@ -33,9 +35,22 @@ class NoDenseHits(MemoryVectorStore):
 
 
 class HybridPrimitiveTests(unittest.TestCase):
-    def test_fusion_uses_ranks_without_counting_duplicates_twice(self):
-        self.assertEqual(reciprocal_rank_fusion(["a", "b"], ["b", "c"]), ["b", "a", "c"])
-        self.assertEqual(reciprocal_rank_fusion(["a", "a"], ["b"]), ["a", "b"])
+    def test_meaning_leads_but_a_strong_keyword_match_still_ranks_high(self):
+        meaning = [SearchHit("a", 0.8), SearchHit("b", 0.4), SearchHit("c", 0.3)]
+        # Every passage shares the question's common words, so the meaning decides.
+        shared = [SearchHit("c", 5.0), SearchHit("b", 4.9)]
+        self.assertEqual(blend_by_score(meaning, shared), ["a", "b", "c"])
+        # Only one passage holds the exact code that was asked about.
+        code = [SearchHit("x", 9.0), SearchHit("c", 0.5)]
+        self.assertEqual(blend_by_score(meaning, code), ["a", "x", "b", "c"])
+
+    def test_either_search_alone_keeps_its_own_order(self):
+        hits = [SearchHit("a", 2.0), SearchHit("b", 1.0), SearchHit("c", 0.5)]
+        self.assertEqual(blend_by_score(hits, []), ["a", "b", "c"])
+        self.assertEqual(blend_by_score([], hits), ["a", "b", "c"])
+        self.assertEqual(blend_by_score([], []), [])
+        self.assertEqual(blend_by_score(hits, [], limit=2), ["a", "b"])
+        self.assertEqual(blend_by_score([SearchHit("a", 0.7)], []), ["a"])
 
     def test_lexical_publication_and_tombstone_follow_the_existing_source_head(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -64,6 +79,9 @@ class HybridPrimitiveTests(unittest.TestCase):
                 self.assertEqual(lexical.search('title: "OR" NEAR(zephyr)', index_ids={index_id})[0].chunk_id,
                                  "fixture-unit")
                 self.assertEqual(lexical.search("???", index_ids={index_id}), [])
+                # Everyday words match nothing by themselves, unless they are the whole question.
+                self.assertEqual(lexical.search("What is this violin?", index_ids={index_id}), [])
+                self.assertEqual(len(lexical.search("what is this", index_ids={index_id})), 1)
                 self.assertEqual(len(app.indexes.current("graphmind", revision="hybrid-context-v1")), 1)
                 app.metadata.finish_job(job.job_id, "hybrid-test", succeeded=True, job=job)
                 app.metadata.release_writer("hybrid-test")
@@ -199,6 +217,24 @@ class HybridLifecycleTests(unittest.TestCase):
                 self.assertIn("release clamp", evidence[first + 1].excerpt)
                 self.assertLessEqual(len(evidence), app.hybrid.max_evidence)
                 self.assertEqual(len({item.citation_id for item in evidence}), len(evidence))
+
+    def test_shared_everyday_words_do_not_outrank_the_passage_that_answers(self):
+        class ByMeaning(MemoryVectorStore):
+            def search(self, installation_id, query, limit, *, active_version_ids=None):
+                return sorted((SearchHit(key[1], 0.8 if "twenty days" in text else 0.3)
+                               for key, (_, _, _, text) in self._items.items()),
+                              key=lambda hit: (-hit.score, hit.chunk_id))
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "leave.txt").write_text("Staff may be away for twenty days each year.", encoding="utf-8")
+            for number in range(6):
+                (root / f"other{number}.txt").write_text(
+                    f"What is the policy of the company on parking, at site {number}?", encoding="utf-8")
+            with self.application(root, vector=ByMeaning(HashEmbedding(384)), reranker=NoReranker()) as app:
+                for path in sorted(root.glob("*.txt")):
+                    run_submission(app, path)
+                evidence = app.retrieval.retrieve("What is the policy of the company on holidays?")
+                self.assertIn("twenty days", evidence[0].excerpt)
 
     def test_a_reranker_can_set_its_own_cut_off(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -10,6 +10,17 @@ from ..components.contracts import Job, SearchHit
 from ..components.index_contracts import IndexStatus
 from ..components.indexes import IndexRepository
 
+# These say nothing about which passage answers a question.
+_EVERYDAY_WORDS = frozenset("""
+    a about above after again all am an and any are as at be because been before being below
+    between both but by can cannot could did do does doing down during each few for from
+    further had has have having he her here hers him his how i if in into is it its itself
+    just me more most my no nor not of off on once only or other our out over own same she
+    should so some such than that the their them then there these they this those through to
+    too under until up very was we were what when where which while who whom why will with
+    would you your
+""".split())
+
 
 class LexicalIndex:
     def __init__(self, indexes: IndexRepository):
@@ -30,6 +41,7 @@ class LexicalIndex:
             return []
         # Treat user text as terms, never executable FTS operators or column syntax.
         terms = list(dict.fromkeys(re.findall(r"[^\W_]+", query.casefold())))[:64]
+        terms = [term for term in terms if term not in _EVERYDAY_WORDS] or terms
         if not terms:
             return []
         expression = " OR ".join('"' + term.replace('"', '""') + '"' for term in terms)
