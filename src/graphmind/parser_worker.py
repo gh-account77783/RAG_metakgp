@@ -239,17 +239,39 @@ def _extract_csv(
 
 
 _WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_WORD_WRAPPERS = {_WORD_NS + name for name in ("sdt", "sdtContent", "customXml", "ins", "moveTo")}
+_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
+
+
+def _word_blocks(parent: ElementTree.Element):
+    """Children of a Word element, looking inside the content controls that may wrap them."""
+    for child in parent:
+        if child.tag in _WORD_WRAPPERS:
+            yield from _word_blocks(child)
+        else:
+            yield child
 
 
 def _xml_text(element: ElementTree.Element) -> str:
     values: list[str] = []
-    for node in element.iter():
+
+    def read(node: ElementTree.Element) -> None:
+        if node.tag == _FALLBACK:  # A second copy of the text, for old versions of Word.
+            return
         if node.tag == _WORD_NS + "t" and node.text:
             values.append(node.text)
         elif node.tag == _WORD_NS + "tab":
             values.append("\t")
+        elif node.tag == _WORD_NS + "noBreakHyphen":
+            values.append("-")
         elif node.tag in {_WORD_NS + "br", _WORD_NS + "cr"}:
             values.append("\n")
+        for child in node:
+            read(child)
+        if node.tag == _WORD_NS + "p":
+            values.append("\n")
+
+    read(element)
     return _normalize("".join(values)).strip()
 
 
@@ -300,7 +322,7 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
     blocks: list[dict[str, object]] = []
     paragraph_number = 0
     table_number = 0
-    for child in body:
+    for child in _word_blocks(body):
         if child.tag == _WORD_NS + "p":
             paragraph_number += 1
             text = _xml_text(child)
@@ -313,8 +335,9 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
                                "heading": bool(re.match(r"(?i)(heading|title)", style_name or ""))})
         elif child.tag == _WORD_NS + "tbl":
             table_number += 1
-            for row_number, row in enumerate(child.findall(f"./{_WORD_NS}tr"), start=1):
-                cells = [_xml_text(cell) for cell in row.findall(f"./{_WORD_NS}tc")]
+            rows = (item for item in _word_blocks(child) if item.tag == _WORD_NS + "tr")
+            for row_number, row in enumerate(rows, start=1):
+                cells = [_xml_text(cell) for cell in _word_blocks(row) if cell.tag == _WORD_NS + "tc"]
                 if any(cells):
                     rendered = " | ".join(
                         f"column {number}: {value}"
@@ -335,6 +358,15 @@ def _extract_docx(path: Path, limits: dict[str, int]) -> dict[str, object]:
     }
 
 
+_LIGATURES = str.maketrans({"\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl"})
+
+
+def readable_pdf_text(text: str) -> str:
+    """Undo what typesetting does to words, so that searching for a word finds it."""
+    text = _normalize(text).translate(_LIGATURES)
+    return re.sub(r"\u00ad\n?|(?<=[a-z])-\n(?=[a-z])", "", text).strip()
+
+
 def _extract_pdf(path: Path, limits: dict[str, int]) -> dict[str, object]:
     try:
         import pypdf
@@ -348,7 +380,7 @@ def _extract_pdf(path: Path, limits: dict[str, int]) -> dict[str, object]:
             raise WorkerFailure("parser_limit", "PDF page count exceeds its configured limit")
         segments: list[dict[str, object]] = []
         for page_number, page in enumerate(reader.pages, start=1):
-            text = _normalize(page.extract_text() or "").strip()
+            text = readable_pdf_text(page.extract_text() or "")
             if text:
                 segments.append({"text": text, "locator": f"page {page_number}"})
                 _check_text_limit(segments, limits["max_extracted_chars"])
@@ -362,7 +394,7 @@ def _extract_pdf(path: Path, limits: dict[str, int]) -> dict[str, object]:
         )
     return {
         "media_type": "application/pdf",
-        "extractor_fingerprint": f"pdf-pypdf-{pypdf.__version__}-text-v1",
+        "extractor_fingerprint": f"pdf-pypdf-{pypdf.__version__}-text-v2",
         "segments": segments,
         "warnings": ["pdf_layout_and_reading_order_may_not_be_preserved", "ocr_is_not_supported"],
     }

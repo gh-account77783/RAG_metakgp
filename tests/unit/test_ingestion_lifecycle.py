@@ -27,6 +27,7 @@ from graphmind.errors import (
     ParserTimeoutError,
     PublicationError,
 )
+from graphmind.parser_worker import readable_pdf_text
 from graphmind.parsing import IsolatedExtractor
 from graphmind.providers import ExtractiveProvider
 from graphmind.service import GraphMindApplication
@@ -240,6 +241,34 @@ class FormatMatrixTests(unittest.TestCase):
                                   chunk_size=200)
         self.assertTrue(found[0][1].startswith("Valves\n\nThe zephyr"))
         self.assertTrue(all('under "Valves"' in locator for locator, _ in found))
+
+    def test_word_text_inside_content_controls_and_table_cells_is_kept(self):
+        def paragraph(text):
+            return f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+        control = "<w:sdt><w:sdtPr/><w:sdtContent>{}</w:sdtContent></w:sdt>"
+        row = "<w:tr><w:tc>{}</w:tc></w:tr>"
+        body = (control.format(paragraph("Inside a control."))
+                + f"<w:tbl>{row.format(paragraph('Step one') + paragraph('Step two'))}"
+                + control.format(row.format(paragraph("Row in a control"))) + "</w:tbl>"
+                + "<w:p><w:r><w:t>non</w:t><w:noBreakHyphen/><w:t>stop</w:t></w:r></w:p>"
+                + "<w:p><mc:AlternateContent><mc:Choice><w:r><w:t>Boxed once</w:t></w:r></mc:Choice>"
+                + "<mc:Fallback><w:r><w:t>Boxed once</w:t></w:r></mc:Fallback></mc:AlternateContent></w:p>")
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("[Content_Types].xml", "<Types/>")
+            archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                             'wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/'
+                             f'markup-compatibility/2006"><w:body>{body}</w:body></w:document>')
+        with tempfile.TemporaryDirectory() as temporary:
+            found = self.passages(Path(temporary), "a.docx", output.getvalue(), chunk_size=400)
+        self.assertEqual("\n\n".join(text for _, text in found),
+                         "Inside a control.\n\ncolumn 1: Step one\nStep two\n\ncolumn 1: Row in a control\n\n"
+                         "non-stop\n\nBoxed once")
+
+    def test_pdf_words_broken_by_typesetting_are_whole_again(self):
+        self.assertEqual(readable_pdf_text("the \ufb01nal infor-\nmation o\ufb03ce soft\u00ad\nware"),
+                         "the final information office software")
+        self.assertEqual(readable_pdf_text("SP 800-\n53 and Rev-\nB\n- item"), "SP 800-\n53 and Rev-\nB\n- item")
 
     def test_pdf_multipage_text_and_page_locators(self):
         with tempfile.TemporaryDirectory() as temporary:
