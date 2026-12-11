@@ -42,11 +42,13 @@ def check_sentences(
     sentences: Sequence[AnswerSentence],
     evidence: Sequence[Evidence],
     judge: Callable[[Sequence[tuple[str, Sequence[str]]]], list[bool]] | None,
+    question: str = "",
 ) -> tuple[tuple[AnswerSentence, ...], str]:
     """Return labelled sentences and whether the check was complete.
 
     Nothing is ever labelled supported by default. If the judging model fails,
     its sentences stay unchecked and the caller is told the check is incomplete.
+    A number from the question, such as the asker's age, is left to the judge.
     """
     passages = {item.citation_id: "\n".join(filter(None, (
         f"{item.source_title or item.display_name} ({item.display_name}, {item.locator})", item.excerpt)))
@@ -55,7 +57,7 @@ def check_sentences(
     pending: list[int] = []
     for index, sentence in enumerate(sentences):
         sources = [passages[value] for value in sentence.citation_ids if value in passages]
-        if not sources or clearly_unsupported(sentence.text, "\n".join(sources)):
+        if not sources or clearly_unsupported(sentence.text, "\n".join([*sources, question])):
             labelled[index] = replace(sentence, support=Support.UNSUPPORTED)
         else:
             pending.append(index)

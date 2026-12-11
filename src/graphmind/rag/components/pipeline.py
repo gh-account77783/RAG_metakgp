@@ -94,8 +94,9 @@ class AnswerService:
         sentences = answer.sentences
         if not sentences and answer.outcome is Outcome.ANSWER:
             sentences = (AnswerSentence(answer.answer, answer.citation_ids),)
-        judge = getattr(self.provider, "check", None) if self.check_answers else None
-        sentences, check = check_sentences(sentences, evidence, judge) if sentences else ((), "off")
+        check_claims = getattr(self.provider, "check", None) if self.check_answers else None
+        judge = check_claims and (lambda claims: check_claims(claims, question))
+        sentences, check = check_sentences(sentences, evidence, judge, question) if sentences else ((), "off")
         if cancel_event is not None and cancel_event.is_set():
             raise QueryCancelledError("Query was cancelled")
         outcome, text = answer.outcome, answer.answer

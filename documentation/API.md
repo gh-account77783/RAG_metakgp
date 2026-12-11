@@ -68,8 +68,8 @@ question. Each sentence carries one label:
 
 | `support` | Meaning |
 | --- | --- |
-| `supported` | A second check found it stated in the passages it cites |
-| `unsupported` | The check did not find it there, or a number or quotation differs |
+| `supported` | A second check found that the passages it cites state it or lead to it |
+| `unsupported` | The check found that they do not, or a number or quotation differs |
 | `unchecked` | The check could not run. Treat it as unsupported. |
 
 The check is made by a model and can be wrong in either direction.
