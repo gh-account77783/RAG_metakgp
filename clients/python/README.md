@@ -32,3 +32,7 @@ ones as fact. Errors are `GraphMindError` with a `status` and a `code`.
 
 Instead of a file, `GraphMind.from_env()` reads `GRAPHMIND_URL`,
 `GRAPHMIND_CLIENT_ID`, `GRAPHMIND_CLIENT_SECRET` and `GRAPHMIND_TOKEN_URL`.
+
+An app in its own container, on the same computer as a local-mode GraphMind,
+needs the computer's own network: `docker run --network host ...`. In public mode
+it needs nothing special.
