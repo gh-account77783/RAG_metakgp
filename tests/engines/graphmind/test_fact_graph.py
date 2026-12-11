@@ -382,7 +382,7 @@ class PrivacyTests(FactCase):
                     row for row in self.app.graph.every_fact(installation)]):
             evidence = self.app.retrieval.retrieve("Who does Ravi report to?",
                                                    collection_ids=frozenset({"collection-red"}))
-        self.assertNotIn("Asha", str([item.as_dict() for item in evidence]))
+        self.assertNotIn("Asha", str([item.as_dict() for item in evidence]) + self.app.hybrid.reranker.questions[-1])
         self.assertTrue(all(item.document_id != self.secret for item in evidence))
 
     def test_an_answer_is_withheld_when_a_file_behind_its_chain_is_deleted_meanwhile(self):
