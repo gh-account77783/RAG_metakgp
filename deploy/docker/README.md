@@ -47,7 +47,7 @@ package is checked against a recorded hash.
 
 Optional profile fields: `project_name`, `secret_gid`, `models_dir`, `imports_dir`, `answer_model`,
 `embedding_model`, `reranker_model`, `bedrock_region`, `google_file`,
-`smtp_file`, `monitoring`, and `signup`. Public registration is off unless `signup` is true,
+`smtp_file`, `monitoring`, `facts`, and `signup`. Public registration is off unless `signup` is true,
 which also needs `smtp_file`.
 
 ## Apps and people
@@ -74,6 +74,27 @@ gm admin status
 ```
 
 Access to Docker is full administration of the installation.
+
+## Connected facts
+
+A model can read facts in your files so that a question can follow them from one
+file to another. Name it in the profile:
+
+```json
+"facts": {"base_url": "https://models.example.com/v1", "model": "model-name",
+          "key_file": "/srv/graphmind-private/facts-key", "requests_per_minute": 60}
+```
+
+It may be any OpenAI-compatible service. **Every passage you upload is sent to
+it**, about one request for each, so check its price first. A file can be searched
+at once; its facts follow in the background. They are deleted with their file.
+
+```sh
+gm admin facts        # also read files uploaded earlier, and passages that failed
+```
+
+`graph_search = false` in `reader.toml`, then `gm restart reader worker`, turns
+all of it off.
 
 ## Charts
 

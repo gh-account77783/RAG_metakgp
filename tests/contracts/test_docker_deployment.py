@@ -122,6 +122,23 @@ class DockerConfigurationTests(unittest.TestCase):
         shown = json.dumps(report) + (output / 'reader.toml').read_text() + (output / 'compose.env').read_text()
         self.assertNotIn('fixture-nvidia-key-value', shown)
 
+    def test_reading_facts_has_its_own_model_and_private_key(self):
+        (self.root / 'facts-key').write_text('fixture-facts-key-value\n')
+        facts = {'base_url': 'https://models.example.test/v1', 'model': 'maker/reader-1',
+                 'key_file': str(self.root / 'facts-key'), 'requests_per_minute': 20}
+        output = self.root / 'facts'
+        report = prepare({**self.profile, 'facts': facts}, output)
+        settings = self.load(output)
+        self.assertEqual((settings.facts_model, settings.facts_api_key, settings.facts_requests_per_minute),
+                         ('maker/reader-1', 'fixture-facts-key-value', 20))
+        shown = json.dumps(report) + (output / 'reader.toml').read_text() + (output / 'compose.env').read_text()
+        self.assertNotIn('fixture-facts-key-value', shown)
+        for wrong in ({}, {**facts, 'extra': 1}, {**facts, 'model': 'two words'}, 'yes'):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                prepare({**self.profile, 'facts': wrong}, self.root / 'wrong-facts')
+        prepare(self.profile, self.root / 'no-facts')
+        self.assertEqual(self.load(self.root / 'no-facts').facts_api_key, '')
+
     def test_private_models_select_the_model_server_and_reranking_the_larger_image(self):
         (self.root / 'weights' / 'ollama').mkdir(parents=True)
         private = {**self.profile, 'models': 'ollama', 'bedrock_key_file': None,

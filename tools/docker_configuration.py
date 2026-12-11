@@ -49,7 +49,7 @@ KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
 REQUIRED = {'schema_version', 'mode', 'models'}
 OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email', 'smtp_file',
             'google_file', 'models_dir', 'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
-            'reranker_model', 'local_reranker', 'signup', 'monitoring'}
+            'reranker_model', 'local_reranker', 'signup', 'monitoring', 'facts'}
 LOCAL_PORTS = (8000, 8001)
 # Saves typing the long Compose command, and keeps admin commands from restarting anything.
 LAUNCHER = """#!/bin/sh
@@ -92,6 +92,13 @@ def hostname(value):
     return value
 
 
+def key_text(path):
+    key = Path(path).read_text(encoding='utf-8').strip()
+    if not re.fullmatch(r'[\x21-\x7e]{20,4096}', key):
+        raise ValueError('The key file must contain only the API key')
+    return key
+
+
 def model_settings(profile):
     """Settings for the chosen models, plus the API key when one is needed."""
     if profile['models'] not in MODELS:
@@ -114,10 +121,17 @@ def model_settings(profile):
         values['embedding_model_id'] = values['embedding_model']
         if not profile.get(field):
             raise ValueError(f'These models need {field}, a private file holding only the API key')
-        key = Path(profile[field]).read_text(encoding='utf-8').strip()
-        if not re.fullmatch(r'[\x21-\x7e]{20,4096}', key):
-            raise ValueError('The key file must contain only the API key')
-        secret[setting] = key
+        secret[setting] = key_text(profile[field])
+    if profile.get('facts') is not None:  # Reads every uploaded passage with a model of its own.
+        facts = profile['facts']
+        names = {'base_url', 'model', 'key_file'}
+        if not isinstance(facts, dict) or not names <= set(facts) <= names | {'requests_per_minute'}:
+            raise ValueError('facts needs base_url, model and key_file, and may set requests_per_minute')
+        if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_./:@+-]*', str(facts['model'])):
+            raise ValueError('Supply plain model identifiers')
+        values.update(facts_base_url=facts['base_url'], facts_model=facts['model'],
+                      facts_requests_per_minute=facts.get('requests_per_minute', 0))
+        secret['GRAPHMIND_FACTS_API_KEY'] = key_text(facts['key_file'])
     return values, secret
 
 

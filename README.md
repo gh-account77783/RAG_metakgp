@@ -50,6 +50,18 @@ See the [Python client](clients/python/README.md) and the
 [API guide](documentation/API.md). For a server, see the
 [Docker guide](deploy/docker/README.md).
 
+### How it finds answers
+
+A question is searched three ways: by words, by meaning, and through connected
+facts. For the third, a model reads each uploaded passage and notes facts such as
+"Ravi works on the Payments team", so a question about Ravi can reach another
+file that says who manages that team. A reranker then picks the best passages. It
+is off until you [give it a model](deploy/docker/README.md#connected-facts).
+
+This part follows HippoRAG 2: Gutiérrez et al., [From RAG to Memory:
+Non-Parametric Continual Learning for Large Language
+Models](https://arxiv.org/abs/2502.14802), ICML 2025.
+
 ## Deployment
 
 The default deployment route is [Linux Docker Compose](deploy/docker/README.md),

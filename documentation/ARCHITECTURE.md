@@ -119,6 +119,17 @@ selects relevant passages inside at most the configured number of target documen
 Evidence retains its original passage and locator instead of an 800-character
 prefix. Exact repeated passages are collapsed and evidence is bounded per source.
 
+Schema 6 adds the facts a model reads in each passage (`rag/graphmind/facts.py`)
+and search through them (`connections.py`), after HippoRAG 2 (arXiv:2502.14802).
+The worker reads a few passages in each `build_facts` job, so an upload never
+waits long behind it. A fact is kept only if its passage contains both of its
+names. SQLite is the record and holds the words; Chroma and Neo4j hold ids, vectors
+and connections. At question time the five closest facts, less those a model finds
+unhelpful, give the names to start from, and personalised PageRank scores the
+passages within two steps. Up to 15 join the 50 that are reranked. Every fact
+carries its document version, and SQLite decides what a caller may see whatever
+another store returns. Any failure leaves the other two searches as they are.
+
 `reranker_provider` selects Amazon Bedrock, NVIDIA, a local model or `none`, which keeps the
 blended order. The local choice requires an explicitly retained, verified
 `BAAI/bge-reranker-v2-m3` directory in `reranker_dir`. It performs no automatic model
