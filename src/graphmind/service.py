@@ -18,7 +18,6 @@ from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaE
 from .files import FileStore, PrivateFileStore
 from .ingestion import IngestionService
 from .jobs import DurableJobExecutor
-from .locking import exclusive_file_lock
 from .metadata import MetadataStore
 from .shared_state import AnswerCache, connect
 from .sources import SourceService
@@ -43,9 +42,7 @@ from .rag.graphmind.reference_graph import GraphStore, Neo4jGraphStore
 # Models on this computer run one at a time, so each waits this many seconds for the others.
 LOCAL_MODEL_WAIT = 120.0
 # A question uses one model several times in a row, and loading it each time takes longer than the answer.
-LOCAL_KEEP_ALIVE = "30s"
-FACT_CONTEXT_TOKENS = 4096  # Enough for one passage, and a small context is faster.
-QUESTION_LOCK = ".question.lock"
+LOCAL_KEEP_ALIVE = "2m"
 
 
 def share_computer(model: Any, settings: Settings) -> Any:
@@ -129,16 +126,11 @@ def build_answer_provider(settings: Settings, inference_lock: Path | None) -> An
     )
 
 
-def build_fact_model(settings: Settings, inference_lock: Path | None = None) -> FactModel | None:
+def build_fact_model(settings: Settings, inference: LocalInference | None = None) -> FactModel | None:
     """Reading facts has its own key and request limit, so that it never slows a question down."""
-    if settings.facts_provider == "ollama":
-        provider = share_computer(build_answer_provider(settings, inference_lock), settings)
-        provider.local_context_tokens = FACT_CONTEXT_TOKENS
-
-        def take_turn() -> None:
-            with exclusive_file_lock(settings.data_dir / QUESTION_LOCK, wait=LOCAL_MODEL_WAIT):
-                pass
-        return ModelFacts(provider, take_turn)
+    if settings.facts_provider == "ollama" and inference is not None:
+        provider = share_computer(build_answer_provider(settings, inference.lock_path), settings)
+        return ModelFacts(provider, inference.let_questions_go_first)
     if not settings.facts_api_key:
         return None
     limit = settings.facts_requests_per_minute
@@ -198,7 +190,7 @@ class GraphMindApplication:
         if (self.use_model_admission and isinstance(self.embedding, OllamaEmbedding)
                 and urlparse(settings.embedding_base_url).hostname in {"127.0.0.1", "localhost", "::1"}):
             self.embedding.inference_lock = self.inference.lock_path
-            share_computer(self.embedding, settings)
+            share_computer(self.embedding, settings).take_turn = self.inference.let_questions_go_first
         self.extractor = extractor or IsolatedExtractor(settings)
         self.extractor.cleanup_abandoned()
         self.vector = vector or build_vector_store(settings, self.embedding)
@@ -221,7 +213,7 @@ class GraphMindApplication:
                 self.metadata, fact_vector or build_vector_store(settings, self.embedding, kind="facts"),
                 name_vector or build_vector_store(settings, self.embedding, kind="names"),
                 self.graph, self.installation_id,
-                (facts_model or build_fact_model(settings, self.inference.lock_path)) if settings.graph_search else None)
+                (facts_model or build_fact_model(settings, self.inference)) if settings.graph_search else None)
         self.ingestion = IngestionService(
             settings,
             self.metadata,
@@ -300,7 +292,8 @@ class GraphMindApplication:
             queue_timeout=settings.query_queue_timeout_seconds,
             sources=self.sources,
             check_answers=settings.answer_check,
-            question_lock=settings.data_dir / QUESTION_LOCK if settings.facts_provider == "ollama" else None,
+            question_lock=(self.inference.question_lock if any(
+                getattr(model, "inference_lock", None) for model in (self.embedding, selected_provider)) else None),
         )
 
     def readiness(self):

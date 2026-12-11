@@ -163,8 +163,7 @@ class BuildingTests(FactCase):
                          ("local", "qwen3:4b", app.inference.lock_path))
         for model in (provider, app.answers.provider):
             self.assertTrue(model.inference_wait)
-            self.assertEqual(model.keep_alive, "30s")
-        self.assertLess(provider.local_context_tokens, app.answers.provider.local_context_tokens)
+            self.assertNotEqual(model.keep_alive, "0")
         self.assertIsNotNone(app.answers.question_lock)
         with self.assertRaises(ConfigurationError):
             replace(local, answer_provider="openai", openai_base_url="https://models.example.test/v1").validate()

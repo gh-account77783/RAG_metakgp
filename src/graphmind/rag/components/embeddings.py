@@ -8,8 +8,7 @@ import hashlib
 import math
 import re
 import threading
-import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
 from .contracts import AdapterStatus
@@ -118,6 +117,7 @@ class OllamaEmbedding:
         self.inference_lock = None
         self.inference_wait = 0.0  # Seconds to let another local model finish first.
         self.keep_alive = "0"  # How long a local model stays in memory after a request.
+        self.take_turn: Callable[[], None] | None = None  # Called before storing texts, which is background work.
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -229,14 +229,17 @@ class OllamaEmbedding:
         return vectors
 
     def embed_many(self, texts: Sequence[str]) -> list[list[float]]:
+        return self._embed(texts, self.take_turn)
+
+    def _embed(self, texts: Sequence[str], take_turn: Callable[[], None] | None = None) -> list[list[float]]:
         if not texts:
             return []
         result: list[list[float]] = []
         for start in range(0, len(texts), self.batch_size):
             batch = list(texts[start : start + self.batch_size])
+            if take_turn is not None:
+                take_turn()
             self._resolve_identity()
-            if start and self.inference_lock is not None:
-                time.sleep(0.1)  # A long document lets a waiting question go first.
             try:
                 with (exclusive_file_lock(self.inference_lock, wait=self.inference_wait) if self.inference_lock is not None
                       else nullcontext(True)) as acquired:
@@ -264,7 +267,7 @@ class OllamaEmbedding:
         return result
 
     def embed(self, text: str) -> list[float]:
-        return self.embed_many([text])[0]
+        return self._embed([text])[0]
 
     def readiness(self) -> AdapterStatus:
         try:

@@ -51,6 +51,11 @@ class LocalInference:
         self.timeout = timeout
         self.threads = threads
         self.wait = 0.0  # Seconds to let another local model finish first.
+        self.question_lock = data_dir / ".question.lock"  # Held while a question is being answered.
+
+    def let_questions_go_first(self) -> None:
+        with exclusive_file_lock(self.question_lock, wait=self.wait):
+            pass
 
     def run(self, operation: str, payload: dict, *, timeout: float | None = None) -> dict:
         limit = self.timeout if timeout is None else timeout

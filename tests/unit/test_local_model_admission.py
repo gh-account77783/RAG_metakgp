@@ -71,6 +71,13 @@ class LocalModelAdmissionTests(unittest.TestCase):
             self.assertEqual(transport.body["keep_alive"], "0")
             provider.select_nodes("Interval?", [{"node_id": "section1"}])
             self.assertEqual(transport.body["keep_alive"], "0")
+            # Storing texts lets a question go first; a question's own search does not wait for itself.
+            turns = []
+            embedding.take_turn = lambda: turns.append(1)
+            embedding.embed("A question")
+            self.assertEqual(turns, [])
+            embedding.embed_many(["A passage"])
+            self.assertEqual(turns, [1])
             # A model in use is waited for, within limits.
             provider.inference_wait = embedding.inference_wait = 5.0
             for request in (lambda: provider.select_nodes("Interval?", [{"node_id": "section1"}]),
