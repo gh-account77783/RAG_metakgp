@@ -1,4 +1,4 @@
-"""Embeddings from any service that speaks the OpenAI HTTP API, and NVIDIA's reranking."""
+"""Embeddings from any service that speaks the OpenAI HTTP API, and reranking services."""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -93,6 +93,7 @@ class OpenAIEmbedding(HostedEmbedding):
     def __init__(self, client: OpenAIClient, model: str, *, dimension: int, timeout: float = 60.0) -> None:
         super().__init__(model, dimension=dimension, timeout=timeout, batch_size=32)
         self.client = client
+        self.choose_size: bool | None = None  # Whether this service lets us choose, once known.
 
     @property
     def fingerprint(self) -> str:
@@ -110,12 +111,28 @@ class OpenAIEmbedding(HostedEmbedding):
             # They also read pictures, and refuse any text that starts like a link to one.
             body["input"] = [f"text: {text}" if re.match(r"\s*(?:data:|[a-z][a-z0-9+.-]*://)", text, re.I) else text
                              for text in texts]
-        payload = self.client.post("/embeddings", body, timeout=self.timeout)
+        if self.choose_size is False:
+            del body["dimensions"]
+        try:
+            payload = self.client.post("/embeddings", body, timeout=self.timeout)
+        except HttpStatusError as exc:
+            if self.choose_size is not None or exc.status not in {400, 422}:
+                raise
+            try:  # Some services refuse to be told the size.
+                payload = self.client.post("/embeddings", {name: value for name, value in body.items()
+                                                           if name != "dimensions"}, timeout=self.timeout)
+            except HttpStatusError:
+                raise exc from None
+            self.choose_size = False
+        else:
+            self.choose_size = "dimensions" in body
         return [item["embedding"] for item in sorted(payload["data"], key=lambda item: item["index"])]
 
 
-class NvidiaReranker(HostedReranker):
-    """NVIDIA's reranking service, which has its own address and format."""
+class CohereReranker(HostedReranker):
+    """Any service that reranks in Cohere's format, as most do."""
+
+    vendor = "cohere"
 
     def __init__(self, client: OpenAIClient, model: str, *, timeout: float = 30.0) -> None:
         self.client = client
@@ -123,20 +140,17 @@ class NvidiaReranker(HostedReranker):
         self.timeout = timeout
 
     def identity(self) -> dict[str, object]:
-        return {"provider": "nvidia", "model": self.model}
+        return {"provider": self.vendor, "base_url": self.client.base_url, "model": self.model}
 
     def readiness(self) -> AdapterStatus:
-        return AdapterStatus("nvidia-reranker", bool(self.client.api_key),
+        return AdapterStatus(f"{self.vendor}-reranker", bool(self.client.api_key),
                              "configured" if self.client.api_key else "credential missing")
 
     def score(self, question: str, passages: list[str]) -> list[float]:
         if not passages:
             return []
         try:
-            rankings = self.client.post("/reranking", {
-                "model": self.model, "query": {"text": question}, "truncate": "END",
-                "passages": [{"text": text} for text in passages]}, timeout=self.timeout, retries=1)["rankings"]
-            scores = {int(item["index"]): 1 / (1 + math.exp(-float(item["logit"]))) for item in rankings}
+            scores = self.ask(question, passages)
             if set(scores) != set(range(len(passages))) or not all(map(math.isfinite, scores.values())):
                 raise ValueError("Incomplete ranking")
         except (HttpClientError, ArithmeticError, KeyError, TypeError, ValueError) as exc:
@@ -144,3 +158,24 @@ class NvidiaReranker(HostedReranker):
             log.warning("Reranking is unavailable (%s); the search order is kept", type(exc).__name__)
             return NoReranker().score(question, passages)
         return [scores[index] for index in range(len(passages))]
+
+    def ask(self, question: str, passages: list[str]) -> dict[int, float]:
+        reply = self.client.post("/rerank", {"model": self.model, "query": question, "documents": passages},
+                                 timeout=self.timeout, retries=1)
+        found = reply["results"] if "results" in reply else reply["data"]
+        return {int(item["index"]): float(item["relevance_score"]) for item in found}
+
+
+class NvidiaReranker(CohereReranker):
+    """NVIDIA's reranking service, which has its own address and format."""
+
+    vendor = "nvidia"
+
+    def identity(self) -> dict[str, object]:
+        return {"provider": "nvidia", "model": self.model}
+
+    def ask(self, question: str, passages: list[str]) -> dict[int, float]:
+        rankings = self.client.post("/reranking", {
+            "model": self.model, "query": {"text": question}, "truncate": "END",
+            "passages": [{"text": text} for text in passages]}, timeout=self.timeout, retries=1)["rankings"]
+        return {int(item["index"]): 1 / (1 + math.exp(-float(item["logit"]))) for item in rankings}

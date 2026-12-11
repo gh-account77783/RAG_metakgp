@@ -72,6 +72,8 @@ _ENV_KEYS = {
     "GRAPHMIND_RERANKER_DIR": "reranker_dir",
     "GRAPHMIND_RERANKER_PROVIDER": "reranker_provider",
     "GRAPHMIND_RERANKER_MODEL": "reranker_model",
+    "GRAPHMIND_RERANKER_BASE_URL": "reranker_base_url",
+    "GRAPHMIND_RERANKER_API_KEY": "reranker_api_key",
     "GRAPHMIND_BEDROCK_REGION": "bedrock_region",
     "GRAPHMIND_BEDROCK_API_KEY": "bedrock_api_key",
     "GRAPHMIND_OPENAI_BASE_URL": "openai_base_url",
@@ -164,6 +166,14 @@ def _coerce_roots(value: object, base: Path) -> tuple[Path, ...]:
     return tuple(_coerce_path(item, base) for item in parts)
 
 
+def _private_address(url: str) -> bool:
+    """Whether what is sent to this service stays secret on the way."""
+    address = urlparse(url)
+    local = address.hostname in {"127.0.0.1", "localhost", "::1"}
+    return bool(address.hostname and not address.username and not address.query and not address.fragment
+                and address.scheme in ({"http", "https"} if local else {"https"}))
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     data_dir: Path
@@ -214,8 +224,10 @@ class Settings:
     retrieval_seed_limit: int = 10
     retrieval_profile: str = "legacy"
     enabled_engines: tuple[str, ...] = ("graphmind",)
-    reranker_provider: str = "local"  # "local", "bedrock", "nvidia" or "none"
+    reranker_provider: str = "local"  # "local", "bedrock", "nvidia", "cohere" or "none"
     reranker_model: str = "cohere.rerank-v3-5:0"
+    reranker_base_url: str = ""  # For "cohere": any service that reranks in Cohere's format.
+    reranker_api_key: str = field(default="", repr=False)
     reranker_dir: str = ""
     bedrock_region: str = "us-west-2"
     bedrock_api_key: str = field(default="", repr=False)
@@ -416,17 +428,20 @@ class Settings:
             raise ConfigurationError("Chroma requires a loopback host and a port between 1 and 65535")
         if (not self.enabled_engines or set(self.enabled_engines) - {"graphmind", "tree_navigation", "multimodal"}):
             raise ConfigurationError("enabled_engines contains no supported selection")
-        if self.reranker_provider not in {"local", "bedrock", "nvidia", "none"}:
-            raise ConfigurationError("reranker_provider must be 'local', 'bedrock', 'nvidia' or 'none'")
+        if self.reranker_provider not in {"local", "bedrock", "nvidia", "cohere", "none"}:
+            raise ConfigurationError("reranker_provider must be 'local', 'bedrock', 'nvidia', 'cohere' or 'none'")
+        # A key or a passage must never travel unencrypted.
+        for used, name in (("openai" in {self.embedding_provider, self.answer_provider}, "openai_base_url"),
+                           (self.embedding_provider == "openai" and self.embedding_api_key, "embedding_base_url"),
+                           (self.reranker_provider == "cohere", "reranker_base_url"),
+                           (self.facts_api_key, "facts_base_url")):
+            if used and not _private_address(getattr(self, name)):
+                raise ConfigurationError(f"{name} must be a plain HTTPS address, or HTTP on this computer")
         # It reuses the model service's key, which must never reach anyone else.
         if (self.reranker_provider == "nvidia"
                 and urlparse(self.openai_base_url).hostname != "integrate.api.nvidia.com"):
             raise ConfigurationError("The nvidia reranker requires NVIDIA's openai_base_url")
         if self.facts_api_key:
-            address = urlparse(self.facts_base_url)
-            local = address.hostname in {"127.0.0.1", "localhost", "::1"}
-            if address.scheme != "https" and not (local and address.scheme == "http") or not address.netloc:
-                raise ConfigurationError("facts_base_url must use HTTPS outside this computer")
             if not self.facts_model.strip() or self.facts_requests_per_minute < 0:
                 raise ConfigurationError("Reading facts needs a facts_model and a valid request limit")
         if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d", self.bedrock_region):
@@ -446,12 +461,6 @@ class Settings:
             raise ConfigurationError("embedding_dimension must be at least 32")
         if self.embedding_provider not in {"hash", "ollama", "bedrock", "openai"}:
             raise ConfigurationError("GRAPHMIND_EMBEDDING_PROVIDER must be 'hash', 'ollama', 'bedrock' or 'openai'")
-        if "openai" in {self.embedding_provider, self.answer_provider}:
-            service = urlparse(self.openai_base_url)
-            loopback = service.hostname in {"127.0.0.1", "localhost", "::1"}
-            if (not service.hostname or service.username or service.query or service.fragment
-                    or service.scheme not in ({"http", "https"} if loopback else {"https"})):
-                raise ConfigurationError("openai_base_url must be a plain HTTPS address, or HTTP on this computer")
         if self.redis_url:
             service = urlparse(self.redis_url)
             if service.scheme not in {"redis", "rediss"} or not service.hostname or "@" in self.redis_url:
@@ -659,6 +668,8 @@ class Settings:
             "enabled_engines": list(self.enabled_engines),
             "reranker_provider": self.reranker_provider,
             "reranker_model": self.reranker_model,
+            "reranker_base_url": self.reranker_base_url,
+            "reranker_api_key": "<configured>" if self.reranker_api_key else "<missing>",
             "reranker_dir": self.reranker_dir,
             "bedrock_region": self.bedrock_region,
             "bedrock_api_key": "<configured>" if self.bedrock_api_key else "<missing>",

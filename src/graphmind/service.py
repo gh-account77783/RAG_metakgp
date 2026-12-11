@@ -9,7 +9,9 @@ from urllib.parse import urlparse
 from .access import SHARED_OWNER
 from .config import Settings
 from .rag.components.contracts import AdapterStatus
-from .rag.components.openai_compatible import NVIDIA_RERANKING, NvidiaReranker, OpenAIClient, OpenAIEmbedding, RequestPace
+from .rag.components.openai_compatible import (
+    NVIDIA_RERANKING, CohereReranker, NvidiaReranker, OpenAIClient, OpenAIEmbedding, RequestPace,
+)
 from .rag.components.bedrock import BedrockClient, BedrockEmbedding, BedrockReranker, NoReranker
 from .rag.components.embeddings import EmbeddingProvider, HashEmbedding, OllamaEmbedding
 from .files import FileStore, PrivateFileStore
@@ -48,7 +50,10 @@ def openai_client(settings: Settings, base_url: str = "") -> OpenAIClient:
 
 def build_embedding(settings: Settings) -> EmbeddingProvider:
     if settings.embedding_provider == "openai":
-        return OpenAIEmbedding(openai_client(settings), settings.embedding_model,
+        # With no key of its own, searching uses the answering service.
+        client = (OpenAIClient(settings.embedding_base_url, settings.embedding_api_key)
+                  if settings.embedding_api_key else openai_client(settings))
+        return OpenAIEmbedding(client, settings.embedding_model,
                                dimension=settings.embedding_dimension,
                                timeout=float(settings.embedding_timeout_seconds))
     if settings.embedding_provider == "bedrock":
@@ -75,6 +80,9 @@ def build_reranker(settings: Settings, inference: LocalInference):
         return BedrockReranker(bedrock_client(settings), settings.reranker_model)
     if settings.reranker_provider == "nvidia":
         return NvidiaReranker(openai_client(settings, NVIDIA_RERANKING + settings.reranker_model),
+                              settings.reranker_model)
+    if settings.reranker_provider == "cohere":
+        return CohereReranker(OpenAIClient(settings.reranker_base_url, settings.reranker_api_key),
                               settings.reranker_model)
     if settings.reranker_provider == "none":
         return NoReranker()

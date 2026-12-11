@@ -73,7 +73,8 @@ class HostedEmbedding:
                 raise EmbeddingResponseError(f"{self.vendor} returned the wrong number of embeddings")
             if any(len(vector) != self.dimension for vector in found):
                 raise EmbeddingDimensionError(
-                    f"{self.vendor} returned a vector with a dimension other than {self.dimension}")
+                    f"{self.vendor} returned a vector of {len(found[0])} numbers where embedding_dimension "
+                    f"is {self.dimension}")
             if not all(math.isfinite(value) for vector in found for value in vector):
                 raise EmbeddingResponseError(f"{self.vendor} returned a non-finite embedding value")
             vectors.extend(found)

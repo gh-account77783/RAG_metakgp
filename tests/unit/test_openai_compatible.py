@@ -8,11 +8,11 @@ from graphmind.config import Settings
 from graphmind.domain import Evidence, Outcome
 from graphmind.errors import (
     ConfigurationError, EmbeddingDimensionError, EmbeddingModelNotFoundError, EmbeddingUnavailableError,
-    ProviderAuthenticationError, ProviderRateLimitError, ProviderResponseError,
+    ProviderAuthenticationError, ProviderError, ProviderRateLimitError, ProviderResponseError,
 )
 from graphmind.http_client import HttpStatusError, HttpTimeoutError
 from graphmind.providers import OpenAIProvider
-from graphmind.rag.components.openai_compatible import NvidiaReranker, OpenAIClient, OpenAIEmbedding, RequestPace
+from graphmind.rag.components.openai_compatible import CohereReranker, NvidiaReranker, OpenAIClient, OpenAIEmbedding, RequestPace
 from graphmind.service import build_answer_provider, build_embedding, build_reranker
 
 KEY, BASE = "fixture-openai-key", "https://models.example.test/v1"
@@ -77,6 +77,23 @@ class RerankerTests(unittest.TestCase):
                     settings(base)
 
 
+class CohereRerankerTests(unittest.TestCase):
+    def test_the_usual_and_the_other_name_for_the_list_are_both_read(self):
+        for name in ("results", "data"):
+            api, transport = client({name: [{"index": 1, "relevance_score": 0.9}, {"index": 0, "relevance_score": 0.1}]})
+            self.assertEqual(CohereReranker(api, "rank-1").score("q", ["a", "b"]), [0.1, 0.9])
+            self.assertEqual(transport.calls[0][1], BASE + "/rerank")
+            self.assertEqual(transport.calls[0][3], {"model": "rank-1", "query": "q", "documents": ["a", "b"]})
+
+    def test_search_order_is_kept_when_it_fails(self):
+        for replies in ([HttpStatusError(404)], [{"results": []}], [{"results": [{"index": 0}]}], [{"results": None}]):
+            api, _ = client(*replies)
+            with self.subTest(replies=replies), self.assertLogs("graphmind", "WARNING") as logged:
+                scores = CohereReranker(api, "rank-1").score("q", ["a", "b"])
+                self.assertGreater(scores[0], scores[1])
+                self.assertNotIn(KEY, str(logged.output))
+
+
 class AnswerTests(unittest.TestCase):
     def provider(self, *replies, **options):
         api, transport = client(*replies, **options)
@@ -104,6 +121,27 @@ class AnswerTests(unittest.TestCase):
             provider, _ = self.provider(reply)
             with self.subTest(reply=reply), self.assertRaises(ProviderResponseError):
                 provider.answer("Q?", EVIDENCE)
+
+    def test_a_service_that_refuses_an_option_is_asked_again_without_it(self):
+        refusal = HttpStatusError(400)
+        for refusals, kept in ((1, {"max_completion_tokens", "response_format"}), (2, {"max_tokens"})):
+            provider, transport = self.provider(*[refusal] * refusals, chat(REPLY), chat(REPLY))
+            with self.subTest(refusals=refusals):
+                self.assertEqual(provider.answer("Q?", EVIDENCE).outcome, Outcome.ANSWER)
+                provider.answer("Q?", EVIDENCE)
+                for call in transport.calls[refusals:]:  # What worked is kept for the next request.
+                    self.assertEqual(set(call[3]) - {"model", "messages"}, kept)
+
+    def test_a_refused_question_is_not_repeated_once_the_options_are_known(self):
+        provider, transport = self.provider(chat(REPLY), HttpStatusError(400))
+        provider.answer("Q?", EVIDENCE)
+        with self.assertRaises(ProviderError):
+            provider.answer("Q?", EVIDENCE)
+        self.assertEqual(len(transport.calls), 2)
+        provider, transport = self.provider(*[HttpStatusError(422)] * 3)
+        with self.assertRaises(ProviderError):
+            provider.answer("Q?", EVIDENCE)
+        self.assertEqual(len(transport.calls), 3)
 
     def test_a_missing_key_sends_nothing(self):
         provider, transport = self.provider(key="")
@@ -152,6 +190,19 @@ class EmbeddingTests(unittest.TestCase):
             with self.subTest(status=status), self.assertRaises(expected):
                 OpenAIEmbedding(api, "m", dimension=2).embed("text")
 
+    def test_a_service_that_cannot_choose_its_vector_size_is_asked_without_one(self):
+        api, transport = client(HttpStatusError(400), *[vectors((0, [1, 0]))] * 2)
+        embedding = OpenAIEmbedding(api, "m", dimension=2)
+        for _ in range(2):
+            self.assertEqual(embedding.embed("text"), [1, 0])
+        self.assertEqual(["dimensions" in call[3] for call in transport.calls], [True, False, False])
+        api, transport = client(vectors((0, [1, 0])), HttpStatusError(422))  # A refused text, not an option.
+        embedding = OpenAIEmbedding(api, "m", dimension=2)
+        embedding.embed("text")
+        with self.assertRaises(EmbeddingUnavailableError):
+            embedding.embed("refused")
+        self.assertEqual(len(transport.calls), 2)
+
     def test_a_wrong_vector_is_refused(self):
         for reply, expected in ((vectors((0, [1])), EmbeddingDimensionError),):
             api, _ = client(reply)
@@ -189,6 +240,39 @@ class PaceTests(unittest.TestCase):
         OpenAIProvider(api, "m").answer("Q?", EVIDENCE)
         OpenAIEmbedding(api, "m", dimension=2).embed("text")
         self.assertEqual(calls, [1, 1])
+
+
+class SeparateServiceTests(unittest.TestCase):
+    """Answering, searching and ranking may come from three services, each with its own key."""
+
+    def settings(self, **values):
+        with tempfile.TemporaryDirectory() as temporary:
+            return Settings.load(dotenv_path=Path(temporary) / "missing.env", environ={}, explicit={
+                "data_dir": temporary, "answer_provider": "openai", "openai_base_url": BASE, "openai_api_key": KEY,
+                "embedding_provider": "openai", "reranker_provider": "none", **values})
+
+    def test_each_key_goes_only_to_its_own_service(self):
+        settings = self.settings(embedding_base_url="https://search.example.test/v1", embedding_api_key="search-key",
+                                 reranker_provider="cohere", reranker_base_url="https://rank.example.test/v2",
+                                 reranker_api_key="rank-key", reranker_model="rank-1")
+        found = [(item.base_url, item.api_key) for item in (
+            build_answer_provider(settings, None).client, build_embedding(settings).client,
+            build_reranker(settings, None).client)]
+        self.assertEqual(found, [(BASE, KEY), ("https://search.example.test/v1", "search-key"),
+                                 ("https://rank.example.test/v2", "rank-key")])
+        self.assertNotIn("-key", json.dumps(settings.diagnostics()).replace("_key", ""))
+
+    def test_searching_uses_the_answering_service_unless_it_has_its_own_key(self):
+        one = build_embedding(self.settings()).client
+        self.assertEqual((one.base_url, one.api_key), (BASE, KEY))
+
+    def test_no_key_travels_unencrypted(self):
+        for wrong in ("http://search.example.test/v1", "search.example.test", "https://a@search.example.test",
+                      "https://search.example.test/v1?key=1"):
+            for values in ({"embedding_base_url": wrong, "embedding_api_key": "search-key"},
+                           {"reranker_provider": "cohere", "reranker_base_url": wrong, "reranker_api_key": "rank-key"}):
+                with self.subTest(values=values), self.assertRaises(ConfigurationError):
+                    self.settings(**values)
 
 
 class ConfigurationTests(unittest.TestCase):
