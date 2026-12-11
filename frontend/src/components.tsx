@@ -1,5 +1,5 @@
 import React from "react";
-import { answerParts, supportSummary } from "./answer";
+import { answerParts, connectionSteps, supportSummary } from "./answer";
 import type { Answer, Citation, Engine, EngineId, SourceDocument } from "./types";
 
 export function EnginePicker({engines, value, onChange}: {
@@ -57,9 +57,13 @@ export function AnswerPanel({answer, onSource}: {answer: Answer | null; onSource
         <span className="visually-hidden"> ({LABELS[part.support]})</span>}</span>{part.sources.map(opener)}{" "}
     </React.Fragment>) : answer.answer}</div>
     {parts.length > 0 && <p className={summary.warning ? "check warning" : "check"}>{summary.text}</p>}
-    {!!answer.citations.length && <><h3>Sources</h3><ol className="citations">{answer.citations.map(source =>
-      <li key={source.citation_id}><button type="button" className="source-link" onClick={() => onSource(source)}>
-        {source.source_title || source.display_name} · {source.locator}</button><p>{source.excerpt}</p></li>)}</ol></>}
+    {!!answer.citations.length && <><h3>Sources</h3><ol className="citations">{answer.citations.map(source => {
+      const steps = connectionSteps(source);
+      return <li key={source.citation_id}><button type="button" className="source-link" onClick={() => onSource(source)}>
+        {source.source_title || source.display_name} · {source.locator}</button>
+        {steps.length > 0 && <p className="chain">Found through connections: {steps.join(" → ")}</p>}
+        <p>{source.excerpt}</p></li>;
+    })}</ol></>}
   </section>;
 }
 

@@ -64,6 +64,7 @@ label+.documents{margin-top:2rem}
 .citations{padding-left:1.4rem;margin-bottom:0}
 .citations li{padding:.4rem 0}
 .citations p{font-size:.85rem;white-space:pre-wrap;max-height:120px;overflow:auto;color:var(--soft);margin:.2rem 0 0}
+.citations .chain{max-height:none;font-style:italic}
 .source-link,.source-link:hover:not(:disabled){background:none;border:0;border-radius:0;padding:0;color:var(--brand);text-align:left;text-decoration:underline;overflow-wrap:anywhere}
 .source-panel{min-width:0;padding:1.5rem;border-left:1px solid var(--line);background:var(--card)}
 .source-panel img{width:100%;border:1px solid var(--line);margin-bottom:1rem}

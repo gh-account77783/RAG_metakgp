@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { answerParts, supportSummary } from "../src/answer.ts";
+import { answerParts, connectionSteps, supportSummary } from "../src/answer.ts";
 
 const citations = ["x", "y"].map(id => ({citation_id: id}));
 const parts = (...sentences) => answerParts({citations, sentences});
@@ -25,4 +25,10 @@ test("the summary warns unless every sentence is supported", () => {
   assert.deepEqual(supportSummary(parts(said("supported"), said("unsupported"), said("unchecked"))),
     {text: "1 sentence backed by sources · 1 not backed by the cited sources · 1 not checked.", warning: true});
   assert.deepEqual(supportSummary(parts(said("unchecked"))), {text: "1 sentence not checked.", warning: true});
+});
+
+test("a source found through connections says which facts led to it", () => {
+  const step = {subject: "Ravi", relation: "works on", object: "Payments", display_name: "people.txt"};
+  assert.deepEqual(connectionSteps({citation_id: "x", connections: [step]}), ["Ravi works on Payments (people.txt)"]);
+  assert.deepEqual(connectionSteps({citation_id: "x"}), []);
 });

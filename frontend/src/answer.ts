@@ -1,4 +1,4 @@
-import type { Answer, Support } from "./types";
+import type { Answer, Citation, Support } from "./types";
 
 export interface AnswerPart { text: string; support: Support; sources: number[] }
 
@@ -11,6 +11,12 @@ export function answerParts(answer: Answer): AnswerPart[] {
     support: sentence.support === "supported" || sentence.support === "unsupported" ? sentence.support : "unchecked",
     sources: sentence.citation_ids.flatMap(identifier => numbers.get(identifier) ?? []),
   }));
+}
+
+/** The facts that led to a source found through connections, in words, or nothing. */
+export function connectionSteps(citation: Citation): string[] {
+  return (citation.connections ?? []).map(step =>
+    `${step.subject} ${step.relation} ${step.object} (${step.display_name})`);
 }
 
 const plural = (count: number) => `${count} ${count === 1 ? "sentence" : "sentences"}`;

@@ -16,6 +16,8 @@ export interface SourceDocument {
   engines: Record<EngineId, {state: string; ready: boolean}>;
 }
 export interface Catalog { engines: Engine[]; documents: SourceDocument[] }
+/** One fact on the way from the question to a source. */
+export interface Connection { subject: string; relation: string; object: string; display_name: string }
 export interface Citation {
   citation_id: string;
   document_id: string;
@@ -25,6 +27,7 @@ export interface Citation {
   excerpt: string;
   source_title?: string;
   page_number?: number;
+  connections?: Connection[];
 }
 export type Support = "supported" | "unsupported" | "unchecked";
 export interface Sentence { text: string; citation_ids: string[]; support: Support }
