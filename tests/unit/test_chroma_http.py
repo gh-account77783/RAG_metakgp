@@ -21,7 +21,7 @@ class ChromaHTTPTests(unittest.TestCase):
                 explicit={'data_dir': root / 'data', 'allowed_import_roots': (root,)})
             embedding = HashEmbedding(64)
             legacy = build_vector_store(settings, embedding)
-            hybrid = build_vector_store(settings, embedding, hybrid=True)
+            hybrid = build_vector_store(settings, embedding, kind="hybrid")
             self.assertEqual((legacy.host, legacy.port), ('127.0.0.1', 21801))
             self.assertEqual((hybrid.host, hybrid.port), (legacy.host, legacy.port))
             self.assertNotEqual(legacy.collection_name, hybrid.collection_name)

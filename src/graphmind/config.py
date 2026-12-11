@@ -60,6 +60,11 @@ _ENV_KEYS = {
     "GRAPHMIND_ANSWER_LOCAL_CONTEXT_TOKENS": "answer_local_context_tokens",
     "GRAPHMIND_RETRIEVAL_SEED_LIMIT": "retrieval_seed_limit",
     "GRAPHMIND_RETRIEVAL_PROFILE": "retrieval_profile",
+    "GRAPHMIND_GRAPH_SEARCH": "graph_search",
+    "GRAPHMIND_FACTS_BASE_URL": "facts_base_url",
+    "GRAPHMIND_FACTS_API_KEY": "facts_api_key",
+    "GRAPHMIND_FACTS_MODEL": "facts_model",
+    "GRAPHMIND_FACTS_REQUESTS_PER_MINUTE": "facts_requests_per_minute",
     "GRAPHMIND_ENABLED_ENGINES": "enabled_engines",
     "GRAPHMIND_CHROMA_MODE": "chroma_mode",
     "GRAPHMIND_CHROMA_HOST": "chroma_host",
@@ -217,6 +222,12 @@ class Settings:
     openai_base_url: str = ""  # Any OpenAI-compatible service, ending in its version, e.g. /v1.
     openai_api_key: str = field(default="", repr=False)
     openai_requests_per_minute: int = 0  # 0 means unlimited.
+    # Reading facts in uploaded files, for search through connections. Off until it has its own key.
+    graph_search: bool = True  # Off: nothing new is read, and questions do not use what was.
+    facts_base_url: str = ""  # Any OpenAI-compatible service.
+    facts_api_key: str = field(default="", repr=False)
+    facts_model: str = ""
+    facts_requests_per_minute: int = 0  # 0 means unlimited.
     visual_model_dir: str = ""
     visual_build_timeout_seconds: int = 900
     retrieval_graph_limit: int = 8
@@ -356,6 +367,7 @@ class Settings:
             "max_concurrent_queries",
             "max_queued_queries",
             "openai_requests_per_minute",
+            "facts_requests_per_minute",
             "identity_http_timeout_seconds",
             "browser_max_request_bytes",
             "browser_max_fetch_chars",
@@ -367,7 +379,7 @@ class Settings:
                 values[key] = int(values[key])
             except (TypeError, ValueError) as exc:
                 raise ConfigurationError(f"{key} must be an integer") from exc
-        for key in ("browser_cookie_secure", "signup_enabled", "answer_check"):
+        for key in ("browser_cookie_secure", "signup_enabled", "answer_check", "graph_search"):
             if isinstance(values[key], str):
                 lowered = str(values[key]).strip().casefold()
                 if lowered not in {"true", "false", "1", "0", "yes", "no"}:
@@ -410,6 +422,13 @@ class Settings:
         if (self.reranker_provider == "nvidia"
                 and urlparse(self.openai_base_url).hostname != "integrate.api.nvidia.com"):
             raise ConfigurationError("The nvidia reranker requires NVIDIA's openai_base_url")
+        if self.facts_api_key:
+            address = urlparse(self.facts_base_url)
+            local = address.hostname in {"127.0.0.1", "localhost", "::1"}
+            if address.scheme != "https" and not (local and address.scheme == "http") or not address.netloc:
+                raise ConfigurationError("facts_base_url must use HTTPS outside this computer")
+            if not self.facts_model.strip() or self.facts_requests_per_minute < 0:
+                raise ConfigurationError("Reading facts needs a facts_model and a valid request limit")
         if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d", self.bedrock_region):
             raise ConfigurationError("bedrock_region must be an AWS region such as us-west-2")
         if (self.retrieval_profile == "hybrid" and "graphmind" in self.enabled_engines
@@ -646,6 +665,11 @@ class Settings:
             "openai_base_url": self.openai_base_url,
             "openai_api_key": "<configured>" if self.openai_api_key else "<missing>",
             "openai_requests_per_minute": self.openai_requests_per_minute,
+            "graph_search": self.graph_search,
+            "facts_base_url": self.facts_base_url,
+            "facts_api_key": "<configured>" if self.facts_api_key else "<missing>",
+            "facts_model": self.facts_model,
+            "facts_requests_per_minute": self.facts_requests_per_minute,
             "visual_model_dir": self.visual_model_dir,
             "visual_build_timeout_seconds": self.visual_build_timeout_seconds,
             "max_file_bytes": self.max_file_bytes,

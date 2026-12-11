@@ -24,6 +24,7 @@ from .rag.components.local_inference import LocalCrossEncoder, LocalInference
 from .rag.components.router import EngineRouter
 from .rag.tree_navigation.engine import TreeNavigation
 from .rag.tree_navigation.pageindex_adapter import PageIndexAdapter
+from .rag.graphmind.facts import FactGraph, FactModel, ModelFacts
 from .rag.graphmind.hybrid import HybridGraphMind
 from .parsing import IsolatedExtractor
 from .providers import AnswerProvider, BedrockProvider, ExtractiveProvider, OllamaProvider, OpenAIProvider
@@ -100,9 +101,21 @@ def build_answer_provider(settings: Settings, inference_lock: Path | None) -> An
     )
 
 
-def build_vector_store(settings: Settings, embedding: EmbeddingProvider, *, hybrid=False) -> ChromaVectorStore:
-    return ChromaVectorStore(str(settings.chroma_dir / "hybrid" if hybrid else settings.chroma_dir),
-        settings.collection_name + ("_hybrid_v1" if hybrid else ""), embedding,
+def build_fact_model(settings: Settings) -> FactModel | None:
+    """Reading facts has its own key and request limit, so that it never slows a question down."""
+    if not settings.facts_api_key:
+        return None
+    limit = settings.facts_requests_per_minute
+    pace = RequestPace(settings.data_dir / ".fact-requests", limit).wait if limit else None
+    client = OpenAIClient(settings.facts_base_url, settings.facts_api_key, pace=pace)
+    return ModelFacts(OpenAIProvider(client, settings.facts_model, timeout=float(settings.answer_timeout_seconds),
+                                     max_output_tokens=8192))
+
+
+def build_vector_store(settings: Settings, embedding: EmbeddingProvider, *, kind: str = "") -> ChromaVectorStore:
+    """``kind`` is empty, or names what the collection holds: hybrid, facts or names."""
+    return ChromaVectorStore(str(settings.chroma_dir / "hybrid" if kind else settings.chroma_dir),
+        settings.collection_name + (f"_{kind}_v1" if kind else ""), embedding,
         host=settings.chroma_host if settings.chroma_mode == "http" else None, port=settings.chroma_port)
 
 
@@ -119,6 +132,9 @@ class GraphMindApplication:
         extractor: IsolatedExtractor | None = None,
         embedding: EmbeddingProvider | None = None,
         hybrid_vector: VectorStore | None = None,
+        fact_vector: VectorStore | None = None,
+        name_vector: VectorStore | None = None,
+        facts_model: FactModel | None = None,
         reranker=None,
         visual_adapter=None,
         failure_injector=None,
@@ -154,15 +170,20 @@ class GraphMindApplication:
             settings.neo4j_password,
             settings.neo4j_database,
         )
-        self.hybrid = None
+        self.hybrid = self.facts = None
         if settings.retrieval_profile == "hybrid" and "graphmind" in settings.enabled_engines:
             self.hybrid = HybridGraphMind(self.indexes, self.sources, self.artifacts,
-                hybrid_vector or build_vector_store(settings, self.embedding, hybrid=True),
+                hybrid_vector or build_vector_store(settings, self.embedding, kind="hybrid"),
                 self.graph, self.installation_id,
                 reranker or build_reranker(settings, self.inference),
                 max_evidence=settings.retrieval_max_evidence, max_question_chars=settings.max_question_chars,
                 min_vector_score=settings.retrieval_min_vector_score,
                 seed_limit=settings.retrieval_seed_limit, graph_limit=settings.retrieval_graph_limit)
+            self.facts = FactGraph(
+                self.metadata, fact_vector or build_vector_store(settings, self.embedding, kind="facts"),
+                name_vector or build_vector_store(settings, self.embedding, kind="names"),
+                self.graph, self.installation_id,
+                (facts_model or build_fact_model(settings)) if settings.graph_search else None)
         self.ingestion = IngestionService(
             settings,
             self.metadata,
@@ -175,6 +196,7 @@ class GraphMindApplication:
             indexes=self.indexes,
             backend=self.hybrid,
             artifacts=self.artifacts,
+            facts=self.facts,
             failure_injector=failure_injector,
         )
         self.redis = connect(settings)
@@ -288,6 +310,8 @@ class GraphMindApplication:
 
     def _process_job(self, job) -> None:
         self.ingestion.process_job(job)
+        if self.facts is not None and job.operation != "build_facts":
+            self.facts.queue(job)
         if self.cache is not None:  # Remembered answers may quote what has just changed or gone.
             self.cache.clear()
 
@@ -339,6 +363,7 @@ class GraphMindApplication:
             self.redis.close()
         if self.hybrid is not None:
             self.hybrid.vector.close()
+            self.facts.close()
         self.graph.close()
         self.vector.close()
 

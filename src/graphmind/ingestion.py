@@ -200,6 +200,7 @@ class IngestionService:
         indexes: IndexRepository | None = None,
         backend=None,
         artifacts=None,
+        facts=None,
         failure_injector: Callable[[str], None] | None = None,
     ) -> None:
         self.settings = settings
@@ -211,7 +212,7 @@ class IngestionService:
         self.files = files
         self.extractor = extractor
         self.indexes = indexes or IndexRepository(metadata)
-        self.backend, self.artifacts = backend, artifacts
+        self.backend, self.artifacts, self.facts = backend, artifacts, facts
         self.backends = {"graphmind": backend} if backend is not None else {}
         self.failure_injector = failure_injector
 
@@ -555,6 +556,8 @@ class IngestionService:
                 """SELECT 1 FROM engine_indexes i JOIN versions v ON v.version_id=i.source_version_id
                    WHERE v.document_id=? AND i.engine_id='graphmind' LIMIT 1""", (job.document_id,)).fetchone() is not None
         self.indexes.invalidate_document(job)
+        if self.facts is not None:
+            self.facts.delete_document(job)
         if has_graphmind and self.backend is not None:
             self.backend.vector.delete_document(self.installation_id, job.document_id)
         from .rag.graphmind.lexical import LexicalIndex
@@ -583,6 +586,12 @@ class IngestionService:
         if job.operation == "build_index" or (job.payload_json != "{}" and job.operation in {"import_txt", "import_document"}):
             targets = self.indexes._targets(job)
             self._process_selected(job, targets)
+            if self.facts is not None and self.indexes.ready(job.document_id, "graphmind") is not None:
+                self.facts.published(job)
+            return
+        if job.operation == "build_facts":
+            if self.facts is not None:
+                self.facts.run(job)
             return
         if job.operation in {"import_txt", "import_document"}:
             if "graphmind" not in self.settings.enabled_engines:

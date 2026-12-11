@@ -100,6 +100,7 @@ def _parser() -> argparse.ArgumentParser:
     subcommands.add_parser("worker-once", help="Run at most one queued ingestion job")
     worker = subcommands.add_parser("worker", help="Run the existing durable queue until stopped")
     worker.add_argument("--poll-seconds", type=_poll_seconds, default=5.0)
+    subcommands.add_parser("facts", help="Read facts in files uploaded before this was switched on, or that failed")
     subcommands.add_parser("status", help="List documents and durable jobs")
     subcommands.add_parser(
         "embedding-status", help="Compare configured and active index embedding fingerprints"
@@ -388,6 +389,11 @@ def main(argv: list[str] | None = None) -> None:
                 print(json.dumps({"processed_job": job.job_id if job else None}, indent=2))
             elif args.command == "worker":
                 _run_worker(app.jobs, args.poll_seconds)
+            elif args.command == "facts":
+                if app.facts is None or app.facts.model is None:
+                    raise ConfigurationError("Reading facts is not configured")
+                app.facts.request_missing()
+                print(json.dumps(app.facts.progress(), indent=2))
             elif args.command == "status":
                 print(json.dumps(_status(app), indent=2))
             elif args.command == "embedding-status":
