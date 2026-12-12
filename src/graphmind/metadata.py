@@ -216,7 +216,8 @@ def _execute_script(connection: sqlite3.Connection, script: str) -> None:
 
 
 class MetadataStore:
-    def __init__(self, path: Path, *, busy_timeout_ms: int = 500) -> None:
+    # Erasing a document overwrites its pages and can hold the database for seconds; a read waits that long.
+    def __init__(self, path: Path, *, busy_timeout_ms: int = 5000) -> None:
         self.path = path
         self.busy_timeout_ms = busy_timeout_ms
 

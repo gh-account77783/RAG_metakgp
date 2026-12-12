@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
+import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -199,6 +200,18 @@ class MigrationTests(unittest.TestCase):
             finally:
                 lock.rollback()
                 lock.close()
+
+    def test_a_read_waits_while_a_document_is_erased(self):
+        # Erasing overwrites pages and holds the database for a while; a question arriving then must wait, not fail.
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "metadata.sqlite3"
+            store = MetadataStore(path)
+            store.migrate()
+            lock = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+            lock.execute("BEGIN EXCLUSIVE")
+            with ThreadPoolExecutor(1) as pool:
+                pool.submit(lambda: (time.sleep(1.5), lock.rollback(), lock.close()))
+                self.assertEqual(store.collections("anyone"), [])
 
 
 class DurableJobTests(unittest.TestCase):
