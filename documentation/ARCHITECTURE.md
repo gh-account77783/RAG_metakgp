@@ -22,7 +22,11 @@ scanner/build metadata remain where their tools discover them.
 | Configuration and application composition | `config.py`, `service.py`, `cli.py` |
 | Identity/account policy, browser and MCP | `identity.py`, `product_server.py`, `reader.py` |
 | Source staging, parsing, durable jobs and publication | `ingestion.py`, `parsing.py`, `parser_worker.py`, `files.py`, `metadata.py`, `jobs.py` |
-| Answer-provider transport | `providers.py`, `http_client.py` |
+| Collection rights for every interface; the REST API for apps; document library | `access.py`, `api.py`, `library.py` |
+| Answer cache and request limits; metrics; the Admin page's figures | `shared_state.py`, `metrics.py`, `overview.py` |
+| Answer-provider transport | `providers.py`, `http_client.py`, `rag/components/bedrock.py`, `openai_compatible.py` |
+| Sentence checking | `rag/components/checking.py` |
+| Facts and connections between them | `rag/graphmind/facts.py`, `connections.py` |
 | Shared records and retrieval protocol | `rag/components/contracts.py` |
 | Derived-index recipes, inventories and publication heads | `rag/components/index_contracts.py`, `indexes.py` |
 | Shared admission, answer orchestration and citation membership | `rag/components/pipeline.py`, `citations.py` |
@@ -130,7 +134,7 @@ passages within two steps. Up to 15 join the 50 that are reranked. Every fact
 carries its document version, and SQLite decides what a caller may see whatever
 another store returns. Any failure leaves the other two searches as they are.
 
-`reranker_provider` selects Amazon Bedrock, NVIDIA, a local model or `none`, which keeps the
+`reranker_provider` selects Amazon Bedrock, NVIDIA, any service in Cohere's format (`cohere`), a local model or `none`, which keeps the
 blended order. The local choice requires an explicitly retained, verified
 `BAAI/bge-reranker-v2-m3` directory in `reranker_dir`. It performs no automatic model
 download or hosted fallback. The worker loads safetensors locally, verifies the

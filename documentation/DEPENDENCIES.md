@@ -90,6 +90,7 @@ the private same-host development/service bindings.
 
 | Package extra | Direct libraries |
 | --- | --- |
+| `pages` | `Pillow==13.0.0`, `pypdfium2==5.14.0` (PDF page previews) |
 | `tree` | `pageindex==0.4.4`, `Pillow==13.0.0` |
 | `rerank` | `sentence-transformers==6.1.0`, `torch==2.14.1` |
 | `visual` | `sentence-transformers==6.1.0`, `torch==2.14.1`, `torchvision==0.29.1`, `transformers[vision]==5.20.2`, `pypdfium2==5.14.0` |
