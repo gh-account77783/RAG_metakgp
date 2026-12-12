@@ -90,6 +90,12 @@ Later session/CSRF fixes for long reader requests passed
 at `3deb9a9`; real-stores CI was skipped. Public browser/MCP/mail acceptance
 on a frozen candidate has not been completed.
 
+The REST API for apps, the fact graph, any OpenAI-compatible model service,
+local models through Ollama and the Admin page were added in December 2026.
+They are covered by the offline suite and by bounded checks on one laptop's
+Docker install under WSL. They have no hosted CI run, real-stores run or public
+acceptance yet.
+
 These are bounded development results, not production/release qualification.
 The last full-corpus five-question answer-quality smoke passed only **1/5**;
 passing the frozen accuracy gate is required before release and remains open,
