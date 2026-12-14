@@ -35,11 +35,8 @@ scanner/build metadata remain where their tools discover them.
 | Engine catalogue facts, not readiness or dispatch | `rag/registry.py` |
 | Fixed browser-resource loading | `web/assets.py` |
 
-`rag/tree_navigation/` implements bounded text-bearing PDF navigation through
-the pinned local PageIndex adapter. `rag/multimodal/` contains the local PDF-page
-adapter and is listed as implemented in the shared reader catalogue. Engines
-must be explicitly enabled and have a ready index; catalogue membership does not
-download models or enable a runtime adapter.
+GraphMind is the one engine in this release. The catalogue and the shared
+reader context keep an engine choice so that others can be added later.
 
 ## Dependency direction and compatibility
 
@@ -107,8 +104,8 @@ recipe can reuse an unchanged active source version and its original.
 
 The schema 3 upgrade registers metadata-verified legacy GraphMind chunk inventories
 without opening originals, vector stores or graph stores. It preserves their
-existing storage layout. GraphMind import/retry/delete jobs now use this lifecycle;
-the tree adapter shares the same lifecycle. A derived artifact reference records a
+existing storage layout. GraphMind import/retry/delete jobs now use this lifecycle.
+A derived artifact reference records a
 private manifest identity; its presence alone does not qualify a backend or prove
 that its artifact bytes have been verified.
 
@@ -167,45 +164,6 @@ HTTP session without a timeout. A missing server produces an explicit dependency
 failure. Embedded mode remains the compatibility default for existing stores and
 single-process diagnostics; changing the mode never copies or migrates an old
 index. Build a separate index and verify it before a deliberate cutover.
-
-## Vectorless PDF navigation
-
-Enable `tree_navigation` alone or alongside GraphMind with `enabled_engines`.
-Its local subprocess calls PageIndex Flash with both summaries and optimization
-disabled, so indexing makes no model call. The adapter preserves its hierarchy
-and original extracted page text, adds bounded page navigation, and stores the
-verified representation in the shared private artifact store. Tree-only import,
-query and deletion do not resolve an embedding model or access vector/graph stores.
-
-Queries select one ready PDF through the same reader context. The configured
-answer provider selects only supplied node IDs for at most six navigation steps,
-then the common answer pipeline receives at most three original pages with
-page-specific citations. Unknown nodes, excessive context, missing indexes and
-unsupported formats fail clearly. The adapter never falls back to vector search.
-Local Ollama calls and model workers share an installation lock; local requests
-unload Ollama weights after use. Workers cannot open outbound network connections.
-
-## Original PDF-page retrieval
-
-The optional `multimodal` adapter uses a retained, pinned ColQwen2 model through
-Sentence Transformers' multi-vector encoder. Indexing rasterizes original PDF
-pages in a bounded offline PDFium worker and stores page vectors as safetensors
-alongside verified PNGs in the shared private artifact store. It accepts
-text-bearing PDFs, up to 50 pages, including visual-only pages within them.
-There is no OCR or fallback to text/vector retrieval.
-
-A query selects one ready PDF and sends its highest-ranked original page to the
-existing local vision-capable Ollama provider. Image input is restricted to local
-loopback endpoints; hosted providers and the diagnostic extractive provider are
-rejected. Page numbers and source identities appear in citations; image bytes
-remain private and are omitted from JSON results. This bounded adapter does not
-establish factual quality or native release acceptance by itself.
-
-The authenticated reader catalogue reports readiness per document and engine.
-Browser and MCP readers share this catalogue and source checks. Original-file
-downloads and PNG page previews recheck both authorization and the active source
-after reading, before returning bytes. Raw originals are attachments; previews
-render bounded PNGs rather than executing document content.
 
 ## Assets and builds
 

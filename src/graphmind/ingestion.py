@@ -309,8 +309,6 @@ class IngestionService:
             selected = tuple(engine for engine in selected if engine == "graphmind")
             if not selected:
                 raise UnsupportedFileError("No configured engine accepts this format")
-        if any(engine in {"tree_navigation", "multimodal"} for engine in selected) and suffix != ".pdf":
-            raise UnsupportedFileError("Tree and visual engines accept text-bearing PDFs only")
         extraction = self.extractor.extract(raw, suffix)
 
         document_id = str(uuid.uuid5(uuid.UUID(self.installation_id), f"document:{source_key}"))

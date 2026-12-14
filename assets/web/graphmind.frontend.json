@@ -12,7 +12,7 @@
     "frontend/src/components.tsx": "f99fc977e5b7fea6e90e6e4fa343baad7da6562fe0120f7014e844f038d30648",
     "frontend/src/documents.tsx": "9149dcc31ffc6eb85ece13aa8fba07534f2dffa0845299f9a617a0bbb19d0db9",
     "frontend/src/main.tsx": "24c9bdae5302cccc0af0caf4d11003e7692ac8a73973c3298b3431fdb268e5a7",
-    "frontend/src/types.ts": "9ef81d3a26f7be1175946c7c8278ac705d77e17e7e2df07c1352112f8c0e33ff",
+    "frontend/src/types.ts": "86a089707f641dad6cb355f9308288de1f5201717da99a6474b1e737066906f5",
     "frontend/src/style.css": "ba01eadfc70955eba3dbd3d5427f033ce364990abe81a9e9206768d4a7e2b91d",
     "frontend/src/assets.d.ts": "35d26ea66c86da9701e4f4b467913481ffeae910761cea34c775c5dacb7f8eaa"
   },

@@ -53,11 +53,8 @@ class ProjectLayoutTests(unittest.TestCase):
         self.assertEqual(RetrievalService.__module__, "graphmind.rag.graphmind.engine")
 
     def test_catalogue_records_implemented_engines_without_enabling_them(self):
-        self.assertEqual([spec.engine_id for spec in ENGINE_CATALOG],
-                         ["graphmind", "tree_navigation", "multimodal"])
+        self.assertEqual([spec.engine_id for spec in ENGINE_CATALOG], ["graphmind"])
         self.assertTrue(engine_spec("graphmind").implemented)
-        self.assertTrue(engine_spec("tree_navigation").implemented)
-        self.assertTrue(engine_spec("multimodal").implemented)
         from graphmind.config import Settings
         self.assertEqual(Settings(data_dir=Path("unused"),
                                   allowed_import_roots=(Path("."),)).enabled_engines, ("graphmind",))

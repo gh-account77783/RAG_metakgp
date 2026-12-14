@@ -1,4 +1,4 @@
-export type EngineId = "graphmind" | "tree_navigation" | "multimodal";
+export type EngineId = "graphmind";
 export interface Engine {
   engine_id: EngineId;
   display_name: string;

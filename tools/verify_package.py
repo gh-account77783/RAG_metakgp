@@ -81,7 +81,6 @@ def inspect_archive(path: Path) -> None:
             "graphmind/rag/components/vector_store.py", "graphmind/web/assets.py",
             "graphmind/web/static/graphmind.css", "graphmind/web/static/graphmind.js",
             "graphmind/web/static/THIRD_PARTY_NOTICES.txt", "graphmind/web/static/graphmind.frontend.json",
-            "graphmind/rag/tree_navigation/engine.py", "graphmind/rag/multimodal/engine.py",
             "graphmind/rag/components/pdf_pages.py",
         ):
             if required not in names:

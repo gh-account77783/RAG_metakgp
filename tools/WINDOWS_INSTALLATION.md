@@ -67,7 +67,7 @@ Start PostgreSQL, Keycloak, Neo4j, Ollama and Chroma, then the reader; keep the
 worker stopped during configuration/readiness checks. SCM dependencies establish
 process ordering only. Check actual database/identity connectivity and all enabled
 engine heads, original files and authenticated browser/MCP behavior before enabling
-work. Explicitly select local inference, retain verified offline visual weights
+work. Explicitly select local inference, retain verified offline reranker weights
 and Ollama models, and disable hosted fallback. Configure native HTTPS with the
 existing issuer/callback/CA rules before exposing the reader. No firewall, DNS,
 machine trust store, global environment or listener binding is changed by these

@@ -191,7 +191,7 @@ class QueryContext:
 
     def __post_init__(self) -> None:
         import re
-        if not isinstance(self.engine_id, str) or self.engine_id not in {"graphmind", "tree_navigation", "multimodal"}:
+        if not isinstance(self.engine_id, str) or self.engine_id != "graphmind":
             raise ValueError("Unknown RAG engine")
         if (not isinstance(self.document_ids, (tuple, list)) or len(self.document_ids) > 16
                 or any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value)

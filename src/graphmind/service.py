@@ -26,8 +26,6 @@ from .rag.components.indexes import IndexRepository
 from .rag.components.artifacts import DerivedArtifactStore
 from .rag.components.local_inference import LocalCrossEncoder, LocalInference
 from .rag.components.router import EngineRouter
-from .rag.tree_navigation.engine import TreeNavigation
-from .rag.tree_navigation.pageindex_adapter import PageIndexAdapter
 from .rag.graphmind.connections import ConnectionSearch
 from .rag.graphmind.facts import FactGraph, FactModel, ModelFacts
 from .rag.graphmind.hybrid import HybridGraphMind
@@ -119,7 +117,6 @@ def build_answer_provider(settings: Settings, inference_lock: Path | None) -> An
         settings.ollama_api_key,
         settings.answer_model,
         mode=settings.answer_mode,
-        image_model=settings.visual_answer_model,
         local_context_tokens=settings.answer_local_context_tokens,
         inference_lock=inference_lock,
         **shared,
@@ -164,7 +161,6 @@ class GraphMindApplication:
         name_vector: VectorStore | None = None,
         facts_model: FactModel | None = None,
         reranker=None,
-        visual_adapter=None,
         failure_injector=None,
     ) -> None:
         self.settings = settings
@@ -265,24 +261,6 @@ class GraphMindApplication:
                 chooser = copy.copy(chooser)
                 chooser.max_retries = 1
             self.hybrid.connections = ConnectionSearch(self.facts, getattr(chooser, "choose_facts", None))
-        self.tree = None
-        if "tree_navigation" in settings.enabled_engines:
-            self.tree = TreeNavigation(self.indexes, self.sources, self.artifacts,
-                PageIndexAdapter(self.inference, settings.staging_dir), selected_provider,
-                max_pdf_pages=settings.max_pdf_pages, max_question_chars=settings.max_question_chars,
-                max_context_chars=settings.answer_max_context_chars)
-            self.ingestion.backends["tree_navigation"] = self.tree
-            self.router.retrievers["tree_navigation"] = self.tree
-        self.visual = None
-        if "multimodal" in settings.enabled_engines:
-            from .rag.multimodal.adapter import ColQwenAdapter
-            from .rag.multimodal.engine import VisualRetrieval
-            self.visual = VisualRetrieval(self.indexes, self.sources, self.artifacts,
-                visual_adapter or ColQwenAdapter(Path(settings.visual_model_dir), self.inference, settings.staging_dir,
-                                                 build_timeout=settings.visual_build_timeout_seconds),
-                self.inference, settings.staging_dir, max_question_chars=settings.max_question_chars)
-            self.ingestion.backends["multimodal"] = self.visual
-            self.router.retrievers["multimodal"] = self.visual
         self.answers = AnswerService(
             self.metadata,
             self.router,
@@ -301,13 +279,8 @@ class GraphMindApplication:
         return (*self._storage_readiness(), self.audit_manifest())
 
     def reader_readiness(self):
-        """A missing optional engine does not disable another ready engine."""
-        available = False
-        for engine_id in ("tree_navigation", "multimodal", "graphmind"):
-            statuses = self.engine_readiness((engine_id,)).get(engine_id, ())
-            if statuses and all(item.available for item in statuses):
-                available = True
-                break
+        statuses = self.engine_readiness(("graphmind",)).get("graphmind", ())
+        available = bool(statuses) and all(item.available for item in statuses)
         return (storage_readiness(self.settings), self.files.readiness(),
                 AdapterStatus("rag-engines", available, "available" if available else "unavailable"),
                 self.answers.provider.readiness())
@@ -322,25 +295,6 @@ class GraphMindApplication:
             if self.hybrid is not None and hasattr(self.hybrid.reranker, "readiness"):
                 statuses.append(self.hybrid.reranker.readiness())
             result["graphmind"] = statuses
-        if self.tree is not None and "tree_navigation" in selected:
-            from importlib.metadata import PackageNotFoundError, version
-            try:
-                available = version("pageindex") == "0.4.4"
-            except PackageNotFoundError:
-                available = False
-            result["tree_navigation"] = [AdapterStatus("tree-layout", available,
-                "ready" if available else "dependency missing")]
-        if self.visual is not None and "multimodal" in selected:
-            try:
-                self.visual.adapter.identity()
-                available = True
-            except Exception:
-                available = False
-            provider = self.answers.provider
-            image_status = (provider.image_readiness() if hasattr(provider, "image_readiness") else
-                            AdapterStatus("image-input-provider", False, "provider does not support images"))
-            result["multimodal"] = [AdapterStatus("visual-model", available,
-                "configured" if available else "model missing or invalid"), image_status]
         return result
 
     def _storage_readiness(self):
@@ -356,12 +310,6 @@ class GraphMindApplication:
 
     def audit_manifest(self) -> AdapterStatus:
         try:
-            if self.tree is not None:
-                for index in self.indexes.current("tree_navigation"):
-                    self.artifacts.read(index)
-            if self.visual is not None:
-                for index in self.indexes.current("multimodal"):
-                    self.artifacts.read(index)
             if self.hybrid is not None:
                 self.hybrid.audit()
                 return AdapterStatus("active-manifest", True, "ready")

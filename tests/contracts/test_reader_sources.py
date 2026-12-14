@@ -12,43 +12,31 @@ from graphmind.product_server import create_product_server, ACCESS_COOKIE, CSRF_
 from graphmind.reader import ReaderService
 from graphmind.service import GraphMindApplication
 from graphmind.storage import MemoryGraphStore, MemoryVectorStore
-from tests.engines.test_tree_navigation import FixtureNavigator
-from tests.engines.test_visual_retrieval import FixtureVisualAdapter
+from graphmind.providers import ExtractiveProvider
 from tests.support.identity import FakeAuthority, identity_settings
-from tests.support.pdf_engine_documents import documents
+from tests.support.pdf_documents import documents
 
 
 class ReaderSourceTests(unittest.TestCase):
     def test_catalogue_download_and_page_use_current_sources_and_existing_authorization(self):
-        from dataclasses import replace
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            settings = replace(identity_settings(root), enabled_engines=("tree_navigation", "multimodal"))
+            settings = identity_settings(root)
             source = root / "owned Ω document.pdf"
-            original = documents()["tree.pdf"]
+            original = documents()["guide.pdf"]
             source.write_bytes(original)
-            class FixtureImageProvider(FixtureNavigator):
-                def image_readiness(self):
-                    return AdapterStatus("fixture-image-input", True, "ready")
             with GraphMindApplication(settings, vector=MemoryVectorStore(HashEmbedding(64)),
-                    graph=MemoryGraphStore(), provider=FixtureImageProvider(),
-                    visual_adapter=FixtureVisualAdapter()) as application:
-                # This contract covers authorization and original-page reads, not
-                # the separately tested PageIndex inference adapter.
-                outline = [{"title": "Owned test guide", "node_id": "fixture-root",
-                            "start_index": 1, "end_index": 3}]
-                with patch.object(application.tree.adapter, "extract", return_value=outline):
-                    submitted = application.ingestion.prepare_import(source, engines=("tree_navigation",))
-                    application.jobs.run_job(submitted.job.job_id)
+                    graph=MemoryGraphStore(), provider=ExtractiveProvider()) as application:
+                submitted = application.ingestion.prepare_import(source)
+                application.jobs.run_job(submitted.job.job_id)
                 identifier, version = submitted.document.document_id, submitted.version.version_id
                 reader = ReaderService(application)
                 with patch.object(application, "engine_readiness", return_value={
-                    "tree_navigation": (AdapterStatus("fixture-tree", True, "ready"),),
+                    "graphmind": (AdapterStatus("fixture-graphmind", True, "ready"),),
                 }):
                     catalog = reader.catalog(access=HOST_ACCESS)
-                self.assertTrue(catalog["documents"][0]["engines"]["tree_navigation"]["ready"])
-                self.assertIn(catalog["documents"][0]["engines"]["multimodal"]["state"],
-                              {"not_indexed", "unavailable"})
+                self.assertTrue(catalog["documents"][0]["engines"]["graphmind"]["ready"])
+                self.assertEqual(set(catalog["documents"][0]["engines"]), {"graphmind"})
                 self.assertNotIn("private_file_ref", str(catalog))
                 self.assertNotIn(str(root), str(catalog))
                 authority = FakeAuthority()

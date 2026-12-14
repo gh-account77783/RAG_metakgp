@@ -145,7 +145,7 @@ def _parser() -> argparse.ArgumentParser:
 
     query_parser = subcommands.add_parser("query", help="Query active documents")
     query_parser.add_argument("question")
-    query_parser.add_argument("--engine", choices=("graphmind", "tree_navigation", "multimodal"), default="graphmind")
+    query_parser.add_argument("--engine", choices=("graphmind",), default="graphmind")
     query_parser.add_argument("--document", action="append", default=[], help="Active source document ID")
     query_parser.add_argument(
         "--extractive",

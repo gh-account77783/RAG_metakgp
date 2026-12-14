@@ -199,19 +199,12 @@ class ReaderService:
             if (type(page_number) is not int or not 1 <= page_number <= self.application.settings.max_pdf_pages
                     or document.media_type != "application/pdf"):
                 raise ValueError("Select an original PDF page within the supported limit")
-            index = self.application.indexes.ready(document_id, "multimodal")
             name = f"page-{page_number}.png"
-            if index is not None:
-                files = self.application.artifacts.read(index)
-                if name not in files:
-                    raise ValueError("Page is outside the source bounds")
-                content = files[name]
-            else:
-                from .rag.components.pdf_pages import rasterize_pdf
-                snapshot = self.sources.snapshot(document_id, version.version_id)
-                content = rasterize_pdf(snapshot.content, self.application.settings.staging_dir,
-                    self.application.inference, max_pages=self.application.settings.max_pdf_pages,
-                    page_numbers=(page_number,))[name]
+            from .rag.components.pdf_pages import rasterize_pdf
+            snapshot = self.sources.snapshot(document_id, version.version_id)
+            content = rasterize_pdf(snapshot.content, self.application.settings.staging_dir,
+                self.application.inference, max_pages=self.application.settings.max_pdf_pages,
+                page_numbers=(page_number,))[name]
             media_type, attachment = "image/png", False
         self.sources.assert_current((version.version_id,))
         return {"document_id": document_id, "version_id": version.version_id,

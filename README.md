@@ -105,33 +105,8 @@ operator walkthrough and release rights remain P8. Docker host reboot/autostart,
 update/rollback, backup/restore, off-host recovery and remaining native
 operational requalification are deferred to P9 and are untested. Windows feasibility did not
 qualify the complete model/RAG stack.
-The shared browser/MCP catalogue lists GraphMind, bounded PDF tree navigation
-and local PDF-page visual retrieval. Engines must be explicitly configured and
-indexed before readers can select them. These implementation facts do not
-establish full answer-quality or native release qualification.
 
 The original MetaKGP crawler and reasoning code remains in the repository as a legacy test prototype. It is not part of the generic package path and is not intended for the final user distribution.
-
-## PDF tree navigation
-
-Install the `tree` extra with the checked-in dependency constraints, or use a
-qualified [offline bundle](documentation/RELEASE_BUNDLES.md). Set
-`enabled_engines = ["tree_navigation"]` in the host configuration for vectorless
-PDF use; this mode needs the configured answer provider and no embedding or
-Neo4j service. Both engines can be enabled for a shared source.
-
-```text
-graphmind --config reader.toml import manual.pdf --engines tree_navigation
-graphmind --config reader.toml status
-graphmind --config reader.toml query "What is the maintenance interval?" --engine tree_navigation --document DOCUMENT_ID
-```
-
-Select one PDF per question. Indexing extracts its hierarchy locally without
-model-written summaries; bounded navigation and generation use the configured
-answer model and original pages. Citations identify the exact active version
-and page. Text-bearing PDFs are supported; OCR is excluded. Failed replacement
-builds preserve the previous source and ready indexes. Status reports each
-engine's state, and selected engines share one source/original and durable job.
 
 ## Generic document ingestion milestone
 
@@ -179,8 +154,7 @@ Folder import selects supported files inside the configured roots, skips links,
 hidden subdirectories and application runtime data, and checks the file limit
 before submitting any work. Each file reports its actual job and engine-index
 states; a failed file keeps its error and does not hide other file results.
-Use `--engines tree_navigation` for an explicit compatible selection, or omit it
-to use configured engines compatible with each format. `--enqueue-only` leaves
+`--enqueue-only` leaves
 execution to the existing worker. Importing a changed file through the same path
 uses the existing replacement/version rules. The menu reuses configuration,
 dependency checks, import, status, failed-job retry and document deletion.
@@ -313,8 +287,6 @@ product pipeline or bundled user data.
 ├── src/graphmind/               # Active installable product, one auth/MCP/reader boundary
 │   ├── rag/
 │   │   ├── graphmind/           # Current vector + document-reference engine
-│   │   ├── tree_navigation/     # Bounded PageIndex/PDF navigation
-│   │   ├── multimodal/          # Local PDF-page visual retrieval
 │   │   └── components/          # Shared contracts/pipeline/citations/embeddings/vector store
 │   └── web/                    # Resource loader; generated static files only in builds
 ├── assets/web/                  # Single editable CSS/JS source outside src

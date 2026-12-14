@@ -49,7 +49,6 @@ _ENV_KEYS = {
     "OLLAMA_API_KEY": "ollama_api_key",
     "ollama_api_key": "ollama_api_key",
     "GRAPHMIND_ANSWER_MODEL": "answer_model",
-    "GRAPHMIND_VISUAL_ANSWER_MODEL": "visual_answer_model",
     "GRAPHMIND_ANSWER_PROVIDER": "answer_provider",
     "GRAPHMIND_ANSWER_MODE": "answer_mode",
     "GRAPHMIND_ANSWER_TIMEOUT_SECONDS": "answer_timeout_seconds",
@@ -80,8 +79,6 @@ _ENV_KEYS = {
     "GRAPHMIND_OPENAI_BASE_URL": "openai_base_url",
     "GRAPHMIND_OPENAI_API_KEY": "openai_api_key",
     "GRAPHMIND_OPENAI_REQUESTS_PER_MINUTE": "openai_requests_per_minute",
-    "GRAPHMIND_VISUAL_MODEL_DIR": "visual_model_dir",
-    "GRAPHMIND_VISUAL_BUILD_TIMEOUT_SECONDS": "visual_build_timeout_seconds",
     "GRAPHMIND_RETRIEVAL_GRAPH_LIMIT": "retrieval_graph_limit",
     "GRAPHMIND_RETRIEVAL_GRAPH_SCOPE": "retrieval_graph_scope",
     "GRAPHMIND_RETRIEVAL_MAX_EVIDENCE": "retrieval_max_evidence",
@@ -213,7 +210,6 @@ class Settings:
     ollama_base_url: str = "https://ollama.com"
     ollama_api_key: str = field(default="", repr=False)
     answer_model: str = "gemma4:31b"
-    visual_answer_model: str = ""
     answer_provider: str = "ollama"
     answer_mode: str = "hosted"
     answer_timeout_seconds: int = 60
@@ -242,8 +238,6 @@ class Settings:
     facts_api_key: str = field(default="", repr=False)
     facts_model: str = ""
     facts_requests_per_minute: int = 0  # 0 means unlimited.
-    visual_model_dir: str = ""
-    visual_build_timeout_seconds: int = 900
     retrieval_graph_limit: int = 8
     retrieval_graph_scope: str = "chunk"
     retrieval_max_evidence: int = 12
@@ -342,8 +336,6 @@ class Settings:
         values["allowed_import_roots"] = _coerce_roots(values["allowed_import_roots"], base)
         if values.get("reranker_dir"):
             values["reranker_dir"] = str(_coerce_path(values["reranker_dir"], base))
-        if values.get("visual_model_dir"):
-            values["visual_model_dir"] = str(_coerce_path(values["visual_model_dir"], base))
         if values.get('identity_ca_file'):
             values['identity_ca_file']=str(_coerce_path(values['identity_ca_file'],base))
         engines = values.get("enabled_engines", ("graphmind",))
@@ -369,7 +361,6 @@ class Settings:
             "max_pdf_pages",
             "parser_timeout_seconds",
             "answer_timeout_seconds",
-            "visual_build_timeout_seconds",
             "answer_max_retries",
             "answer_max_context_chars",
             "answer_max_output_tokens",
@@ -430,7 +421,7 @@ class Settings:
             raise ConfigurationError("chroma_mode must be embedded or http")
         if self.chroma_host not in {"127.0.0.1", "localhost", "::1"} or not 1 <= self.chroma_port <= 65535:
             raise ConfigurationError("Chroma requires a loopback host and a port between 1 and 65535")
-        if (not self.enabled_engines or set(self.enabled_engines) - {"graphmind", "tree_navigation", "multimodal"}):
+        if (not self.enabled_engines or set(self.enabled_engines) - {"graphmind"}):
             raise ConfigurationError("enabled_engines contains no supported selection")
         if self.reranker_provider not in {"local", "bedrock", "nvidia", "cohere", "none"}:
             raise ConfigurationError("reranker_provider must be 'local', 'bedrock', 'nvidia', 'cohere' or 'none'")
@@ -543,9 +534,6 @@ class Settings:
             raise ConfigurationError("Local answer mode requires a loopback OLLAMA_BASE_URL")
         if not self.answer_model.strip():
             raise ConfigurationError("GRAPHMIND_ANSWER_MODEL cannot be empty")
-        if self.visual_answer_model and (
-                not self.visual_answer_model.strip() or self.answer_mode != "local"):
-            raise ConfigurationError("GRAPHMIND_VISUAL_ANSWER_MODEL requires a model name and local answer mode")
         embedding_url = urlparse(self.embedding_base_url)
         if embedding_url.scheme not in {"http", "https"} or not embedding_url.netloc:
             raise ConfigurationError("GRAPHMIND_EMBEDDING_BASE_URL must be an absolute HTTP(S) URL")
@@ -555,8 +543,6 @@ class Settings:
             "::1",
         }:
             raise ConfigurationError("Ollama embeddings require a loopback embedding base URL")
-        if not 1 <= self.visual_build_timeout_seconds <= 1800:
-            raise ConfigurationError("visual_build_timeout_seconds must be between 1 and 1800")
         if self.answer_timeout_seconds < 1 or self.answer_max_retries not in range(0, 6):
             raise ConfigurationError("Answer timeout must be positive and retries must be between 0 and 5")
         if self.answer_max_context_chars < 1000 or self.answer_max_output_tokens < 1:
@@ -690,8 +676,6 @@ class Settings:
             "facts_api_key": "<configured>" if self.facts_api_key else "<missing>",
             "facts_model": self.facts_model,
             "facts_requests_per_minute": self.facts_requests_per_minute,
-            "visual_model_dir": self.visual_model_dir,
-            "visual_build_timeout_seconds": self.visual_build_timeout_seconds,
             "max_file_bytes": self.max_file_bytes,
             "min_free_disk_bytes": self.min_free_disk_bytes,
             "chunk_size": self.chunk_size,
@@ -720,7 +704,6 @@ class Settings:
             "neo4j_database": self.neo4j_database,
             "answer_provider": self.answer_provider,
             "answer_model": self.answer_model,
-            "visual_answer_model": self.visual_answer_model,
             "answer_mode": self.answer_mode,
             "answer_timeout_seconds": self.answer_timeout_seconds,
             "answer_max_retries": self.answer_max_retries,

@@ -85,7 +85,7 @@ Restart affected services when replacing a retained CA file.
 `tools.ubuntu_configuration` generates private configuration from the same two
 service layouts and realm template. Its bounded profile uses nine distinct
 loopback ports, direct validating HTTPS and local Ollama models. Choose model
-identifiers and absolute reranker/visual model paths in a secret-free GraphMind
+identifiers and the absolute reranker model path in a secret-free GraphMind
 TOML first; the command does not choose, download or promote models.
 
 Create a JSON profile with these fields:

@@ -26,7 +26,7 @@ class IndexContractTests(unittest.TestCase):
                       recipe.index_id("install", "v2"),
                       IndexRecipe.create("graphmind", "dense-v2", {"size": 512}).index_id("install", "v1"),
                       IndexRecipe.create("graphmind", "dense-v1", {"size": 256}).index_id("install", "v1"),
-                      IndexRecipe.create("tree_navigation", "dense-v1", {"size": 512}).index_id("install", "v1")}
+                      IndexRecipe.create("another", "dense-v1", {"size": 512}).index_id("install", "v1")}
         self.assertEqual(len(identities), 6)
         self.assertTrue(all(len(value) == 64 for value in identities))
 

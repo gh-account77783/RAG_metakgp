@@ -1,4 +1,4 @@
-# Combined optional tree/rerank/visual profile, CPython 3.13 x86-64.
+# Combined optional page preview and rerank profiles, CPython 3.13 x86-64.
 # Generated from native Windows/Ubuntu resolver reports on 2026-10-21.
 # LiteLLM/OpenAI compatibility rollback resolved on 2026-10-23.
 # Apply alongside core-py313.txt and linux-py313.txt.
@@ -27,7 +27,6 @@ networkx==3.7
 # LiteLLM 1.106.2 requires OpenAI <3; Agents 0.21+ requires OpenAI >=3.
 openai==2.54.0
 openai-agents==0.20.0
-pageindex==0.4.4
 pillow==13.0.0
 pypdf2==3.0.1
 pypdfium2==5.14.0

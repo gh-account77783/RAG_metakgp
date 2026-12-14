@@ -27,8 +27,6 @@ csv_delimiter = "auto"
 answer_provider = "ollama"
 answer_mode = "local"
 answer_model = "gemma4:e2b"
-# Optional retained local model for image evidence; blank reuses answer_model.
-visual_answer_model = ""
 ollama_base_url = "http://127.0.0.1:11434"
 answer_timeout_seconds = 120
 answer_max_retries = 1
@@ -45,10 +43,6 @@ answer_check = true # Judge every sentence against the passages it cites.
 retrieval_seed_limit = 10
 retrieval_profile = "legacy"
 enabled_engines = ["graphmind"]
-# Add "tree_navigation" for text-bearing PDFs, or select it alone for vectorless use.
-# Add "multimodal" only with retained ColQwen2 weights and an image-capable
-# local answer_model or visual_answer_model. Each PDF needs its own visual index.
-visual_model_dir = ""
 # For the qualified hybrid recipe, set retrieval_profile="hybrid" and point to
 # an explicitly retained BAAI/bge-reranker-v2-m3 artifact directory. No auto download.
 reranker_dir = ""

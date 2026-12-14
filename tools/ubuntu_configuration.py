@@ -92,7 +92,7 @@ def render(profile, settings_toml: bytes):
     for key, value in settings.items():
         if value and any(word in key.lower() for word in ('secret', 'password', 'api_key', 'signing_key')):
             raise ValueError('The input TOML must contain no credentials')
-    for key in ('reranker_dir', 'visual_model_dir'):
+    for key in ('reranker_dir',):
         if settings.get(key): path(settings[key])
     if settings.get('answer_mode', 'local') != 'local' or settings.get('embedding_provider', 'ollama') != 'ollama':
         raise ValueError('This bootstrap profile uses explicit local Ollama inference')

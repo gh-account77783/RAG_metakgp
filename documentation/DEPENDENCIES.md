@@ -91,13 +91,9 @@ the private same-host development/service bindings.
 | Package extra | Direct libraries |
 | --- | --- |
 | `pages` | `Pillow==13.0.0`, `pypdfium2==5.14.0` (PDF page previews) |
-| `tree` | `pageindex==0.4.4`, `Pillow==13.0.0` |
 | `rerank` | `sentence-transformers==6.1.0`, `torch==2.14.1` |
-| `visual` | `sentence-transformers==6.1.0`, `torch==2.14.1`, `torchvision==0.29.1`, `transformers[vision]==5.20.2`, `pypdfium2==5.14.0` |
 
-Installing an extra supplies dependencies; it does not enable or implement a
-reserved engine. The runtime catalogue records GraphMind and bounded PDF tree
-navigation as implemented; visual catalogue qualification remains separate.
+Installing an extra supplies dependencies; it does not enable anything by itself.
 The base install does not require these libraries. Each profile shares the same
 application identity, reader, MCP, source and job boundaries.
 
@@ -238,14 +234,6 @@ output budgets. The provider identity records that allocation. This avoids
 depending on the runtime's hardware-dependent default; increased context uses
 more memory and still needs qualification on the target host. Hosted requests
 leave context allocation to their provider.
-
-`visual_answer_model` (`GRAPHMIND_VISUAL_ANSWER_MODEL`) optionally selects a
-separate retained model for requests containing image evidence. It requires
-local answer mode; an empty value reuses `answer_model`. Both inputs use the
-same provider, endpoint, admission lock, context/output budgets and citation
-validation. Image readiness checks the configured image model independently
-of text readiness. Record its actual digest with
-`provider.identity(resolve=True, image=True)` when qualifying visual answers.
 
 ## Maintenance rule
 

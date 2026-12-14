@@ -47,7 +47,7 @@ class UbuntuConfigurationTests(unittest.TestCase):
             with self.subTest(edit=edit),self.assertRaises(ValueError):render(p,b'')
 
     def test_credentials_relative_models_and_remote_profiles_are_rejected_before_writes(self):
-        for settings in (b'neo4j_password="private"',b'visual_model_dir="../model"',b'answer_mode="cloud"'):
+        for settings in (b'neo4j_password="private"',b'reranker_dir="../model"',b'answer_mode="cloud"'):
             with self.subTest(settings=settings),tempfile.TemporaryDirectory() as tmp:
                 destination=Path(tmp)/'new'
                 with self.assertRaises(ValueError):prepare(self.profile,settings,destination)

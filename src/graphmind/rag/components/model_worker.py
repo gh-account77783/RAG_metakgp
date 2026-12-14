@@ -11,18 +11,8 @@ def run(request: dict) -> dict:
     if request["operation"] == "render_pdf":
         from .pdf_pages import render_worker
         return render_worker(request)
-    if request["operation"] == "tree":
-        from importlib.metadata import version
-        from pageindex.flash import page_index_flash
-        if version("pageindex") != "0.4.4":
-            raise ValueError("PageIndex version differs from the index recipe")
-        result = page_index_flash(Path(request["pdf_path"]), summary=False, optimize=False)
-        return {"ok": True, "structure": result["structure"], "toc_source": result.get("toc_source")}
     import torch
     torch.set_num_threads(int(request["threads"]))
-    if request["operation"] in {"visual_build", "visual_rank"}:
-        from ..multimodal.adapter import visual_worker
-        return visual_worker(request)
     if request["operation"] == "rerank":
         from sentence_transformers import CrossEncoder
         directory = Path(request["model_dir"])

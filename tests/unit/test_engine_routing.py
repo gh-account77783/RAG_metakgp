@@ -4,7 +4,6 @@ import tempfile
 import unittest
 
 from graphmind.access import HOST_ACCESS
-from graphmind.errors import EngineUnavailableError
 from graphmind.reader import ReaderService
 from graphmind.rag.components.contracts import QueryContext
 from tests.unit.test_ingestion_lifecycle import make_app, run_submission
@@ -23,8 +22,8 @@ class EngineRoutingTests(unittest.TestCase):
                 result = reader.search_documents("deployment color", access=HOST_ACCESS, document_ids=[first.document.document_id])
                 self.assertTrue(result["results"])
                 self.assertEqual({item["document_id"] for item in result["results"]}, {first.document.document_id})
-                with self.assertRaises(EngineUnavailableError):
-                    reader.search_documents("deployment color", access=HOST_ACCESS, engine_id="tree_navigation",
+                with self.assertRaises(ValueError):  # GraphMind is the one engine in this release.
+                    reader.search_documents("deployment color", access=HOST_ACCESS, engine_id="another",
                                             document_ids=[second.document.document_id])
                 app.ingestion.prepare_delete(first.document.document_id)
                 from graphmind.errors import DocumentNotFoundError

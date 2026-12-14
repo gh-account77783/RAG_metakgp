@@ -14,26 +14,6 @@ from graphmind.rag.components.embeddings import OllamaEmbedding
 
 
 class LocalModelAdmissionTests(unittest.TestCase):
-    def test_tree_navigation_uses_the_existing_provider_and_rejects_invented_nodes(self):
-        class Transport:
-            content = '{"node_ids":["section1"]}'
-            requests = []
-            def request_json(self, method, url, **options):
-                self.requests.append((method, url, options["payload"]))
-                return {"message": {"content": self.content}}
-        transport = Transport()
-        provider = OllamaProvider("http://127.0.0.1:21434", "", "gemma4:e2b", mode="local",
-                                  max_retries=0, transport=transport)
-        candidates = [{"node_id": "section1", "title": "Maintenance", "preview": "Original page text"}]
-        self.assertEqual(provider.select_nodes("What is the interval?", candidates), ["section1"])
-        self.assertEqual(transport.requests[0][2]["format"]["properties"]["node_ids"]["maxItems"], 2)
-        self.assertIs(transport.requests[0][2]["think"], False)
-        self.assertEqual(transport.requests[0][2]["options"]["num_ctx"], 16384)
-        transport.content = '{"node_ids":["invented"]}'
-        with self.assertRaises(ProviderResponseError):
-            provider.select_nodes("What is the interval?", candidates)
-        self.assertEqual(provider.call_count, 2)
-
     def test_local_chat_and_workers_share_admission_and_release_ollama_weights(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -48,7 +28,7 @@ class LocalModelAdmissionTests(unittest.TestCase):
                     self.body = options["payload"]
                     if url.endswith("/api/embed"):
                         return {"embeddings": [[1.0] * 64]}
-                    return {"message": {"content": '{"node_ids":["section1"]}'}}
+                    return {"message": {"content": '{"fact_ids":["F1"]}'}}
             transport = Transport()
             provider = OllamaProvider("http://127.0.0.1:21434", "", "gemma4:e2b", mode="local",
                 max_retries=0, transport=transport, inference_lock=inference.lock_path)
@@ -58,18 +38,18 @@ class LocalModelAdmissionTests(unittest.TestCase):
             with exclusive_file_lock(inference.lock_path) as acquired:
                 self.assertTrue(acquired)
                 with self.assertRaises(QueryCapacityError):
-                    provider.select_nodes("Interval?", [{"node_id": "section1"}])
+                    provider.choose_facts("Interval?", ["A fact"])
                 with self.assertRaises(QueryCapacityError):
                     embedding.embed("Original source text")
                 with patch("graphmind.rag.components.local_inference.subprocess.run") as worker:
                     with self.assertRaises(QueryCapacityError):
-                        inference.run("tree", {"pdf_path": "unused.pdf"})
+                        inference.run("rerank", {"pairs": []})
                     worker.assert_not_called()
             self.assertEqual(provider.call_count, 0)
             self.assertEqual(transport.post_calls, 0)
             self.assertEqual(len(embedding.embed("Original source text")), 64)
             self.assertEqual(transport.body["keep_alive"], "0")
-            provider.select_nodes("Interval?", [{"node_id": "section1"}])
+            provider.choose_facts("Interval?", ["A fact"])
             self.assertEqual(transport.body["keep_alive"], "0")
             # Storing texts lets a question go first; a question's own search does not wait for itself.
             turns = []
@@ -80,7 +60,7 @@ class LocalModelAdmissionTests(unittest.TestCase):
             self.assertEqual(turns, [1])
             # A model in use is waited for, within limits.
             provider.inference_wait = embedding.inference_wait = 5.0
-            for request in (lambda: provider.select_nodes("Interval?", [{"node_id": "section1"}]),
+            for request in (lambda: provider.choose_facts("Interval?", ["A fact"]),
                             lambda: embedding.embed("Original source text")):
                 held, calls = threading.Event(), transport.post_calls
 

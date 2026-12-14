@@ -26,8 +26,8 @@ dependency recovery before treating the layout as an accepted capacity profile.
 
 Keep browser/resource client credentials in the protected dotenv file; omit
 the host account-administration secret from the reader/worker configuration.
-The units contain file paths rather than secrets. Configure retained reranker
-and visual model paths in the same GraphMind configuration. Ollama model storage
+The units contain file paths rather than secrets. Configure the retained reranker
+path in the same GraphMind configuration. Ollama model storage
 is read-only to the service: populate and verify it before activation. The
 units force loopback Chroma HTTP mode and same-host local inference, with one
 loaded model and offline Hugging Face loading. The application still uses its
