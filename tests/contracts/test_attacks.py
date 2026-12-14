@@ -550,9 +550,10 @@ class RequestLimitTests(Interfaces, IsolationCase):
             text = self.tool("red-token", name, **arguments)
             self.assertIn("rate_limited", text)
             self.assertNotIn("ORCHID", text)
-        # The resource route refuses too; the SDK reports it as a generic resource error.
+        # The resource route refuses too, and says why.
         page = self.mcp("red-token", "resources/read", {"uri": f"graphmind://documents/{self.documents['red']}"})
         self.assertIn('"error"', page.text)
+        self.assertIn("rate_limited", page.text)
         self.assertNotIn("ORCHID", page.text)
 
     def test_a_second_token_for_the_same_app_shares_its_limit(self):

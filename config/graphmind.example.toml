@@ -59,7 +59,7 @@ retrieval_min_vector_score = 0.02
 max_question_chars = 2000
 max_concurrent_queries = 2
 max_queued_queries = 4
-query_queue_timeout_seconds = 1.0
+query_queue_timeout_seconds = 30.0
 
 # Public reader/MCP service and the bundled Keycloak realm. Production URLs use HTTPS.
 public_base_url = "https://rag.example.com"

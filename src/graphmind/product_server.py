@@ -21,6 +21,7 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.exceptions import MCPError
 from pydantic import AnyHttpUrl
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
@@ -489,6 +490,13 @@ def create_product_server(
             raise ToolError(exc.code) from exc
         return access.token, principal
 
+    async def resource_token() -> tuple[str, IdentityPrincipal]:
+        """As for a tool, but a refusal reaches the client with its reason, not as a generic failure."""
+        try:
+            return await mcp_token()
+        except ToolError as exc:
+            raise MCPError(-32000, str(exc)) from exc
+
     def access(principal: IdentityPrincipal) -> Access:
         return access_for(principal, application.metadata, write_scope=settings.identity_write_scope)
 
@@ -520,7 +528,7 @@ def create_product_server(
         name="original-pdf-page", mime_type="image/png",
     )
     async def original_pdf_page(document_id: str, version_id: str, page_number: int) -> bytes:
-        token, principal = await mcp_token()
+        token, principal = await resource_token()
         try:
             result = await checked_result(token, principal, reader.fetch_asset, document_id,
                                           version_id=version_id, page_number=page_number)
@@ -575,7 +583,7 @@ def create_product_server(
         mime_type="application/json",
     )
     async def active_document(document_id: str) -> str:
-        token, principal = await mcp_token()
+        token, principal = await resource_token()
         try:
             result = await checked_result(token, principal, reader.fetch_document, document_id)
         except DocumentNotFoundError as exc:

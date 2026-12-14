@@ -251,7 +251,7 @@ class Settings:
     max_question_chars: int = 2000
     max_concurrent_queries: int = 4
     max_queued_queries: int = 8
-    query_queue_timeout_seconds: float = 1.0
+    query_queue_timeout_seconds: float = 30.0  # A question waits this long for its turn before it is refused.
     public_base_url: str = "http://127.0.0.1:8000"
     identity_issuer_url: str = "http://127.0.0.1:8080/realms/graphmind"
     identity_ca_file: str = ""
