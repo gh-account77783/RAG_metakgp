@@ -330,6 +330,30 @@ class DockerConfigurationTests(unittest.TestCase):
         result = render_realm('{"value":"${VALUE}"}', {'VALUE': 'quote" and \\ slash'})
         self.assertEqual(result['value'], 'quote" and \\ slash')
 
+    def test_backup_restore_and_upgrade_are_one_command_each(self):
+        launcher = render(self.profile, self.root / 'x')['gm'].decode()
+        operations = (DEPLOY / 'operations.sh').as_posix()
+        self.assertIn('backup|restore|upgrade) exec sh ' + operations + ' "$0" "$@"', launcher)
+        script = (DEPLOY / 'operations.sh').read_text()
+        self.assertTrue(script.startswith('#!/bin/sh') and 'set -eu' in script)
+        # Every store is copied, the downloaded models are not, and the archive is private.
+        for volume in ('app_data', 'chroma_data', 'neo4j_data', 'postgres_data', 'keycloak_data', 'caddy_data'):
+            self.assertIn(volume, script)
+        self.assertNotIn('ollama_home', script)
+        self.assertIn('--exclude=./models', script)
+        self.assertIn('chmod 600', script)
+        self.assertIn('umask 077', script)
+        # A restore asks first, and refuses another installation's backup.
+        self.assertIn('Type yes', script)
+        self.assertIn('belongs to another installation', script)
+        # Restored settings stay readable by the containers' private group, as setup left them.
+        self.assertIn('-xpf "$work/settings.tar"', script)
+        self.assertIn('chgrp "$GRAPHMIND_SECRET_GID"', script)
+        # An upgrade that does not start puts the old images and data back.
+        self.assertIn('before-upgrade', script)
+        self.assertIn('restore "$saved" --yes', script)
+        self.assertIn(b'eol=lf', (DEPLOY / '.gitattributes').read_bytes())
+
     def test_retry_preserves_existing_secrets(self):
         output = self.root / 'new'
         prepare(self.profile, output)

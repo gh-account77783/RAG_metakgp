@@ -129,6 +129,26 @@ gm admin status
 
 Access to Docker is full administration of the installation.
 
+## Backups and upgrades
+
+```sh
+gm backup                          # copies everything into backups/ in the settings folder
+gm restore backups/graphmind-....tar.gz
+gm upgrade                         # after updating this source folder
+```
+
+A backup holds every document, index, account, app and setting. GraphMind
+stops for about a minute while it is made, and only the newest three are kept
+(`GM_KEEP_BACKUPS` changes that). Downloaded models are left out; they are
+fetched again. **A backup keeps documents deleted after it was made** until the
+backup itself is removed, so delete old backups when you delete sensitive files.
+Copy backups to another machine yourself; they are only as safe as where they are.
+
+`gm restore` asks first, then replaces everything with the backup. `gm upgrade`
+backs up, builds and starts the new version, and if it does not start, puts the
+previous version and its data back by itself. A newer GraphMind upgrades its
+data on first start; an older one refuses data it does not know.
+
 ## Connected facts
 
 A model can read facts in your files so that a question can follow them from one

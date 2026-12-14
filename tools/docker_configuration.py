@@ -58,7 +58,9 @@ LOCAL_PORTS = (8000, 8001)
 # Saves typing the long Compose command, and keeps admin commands from restarting anything.
 LAUNCHER = """#!/bin/sh
 # Docker Compose for this GraphMind installation. "gm admin ..." runs host commands,
-# and "gm download-models" fetches the models that run on this computer.
+# "gm download-models" fetches the models that run on this computer, and
+# "gm backup", "gm restore FILE" and "gm upgrade" keep its data safe.
+case "$1" in backup|restore|upgrade) exec sh {operations} "$0" "$@" ;; esac
 if [ "$1" = admin ]; then
   shift
   set -- run --rm --no-deps admin "$@"
@@ -337,6 +339,7 @@ def render(profile, output):
         'realm-import.json': (json.dumps(realm, indent=2) + '\n').encode(),
         'compose.env': dotenv(compose),
         'gm': LAUNCHER.format(download=download, settings=shlex.quote((output / 'compose.env').as_posix()),
+                              operations=shlex.quote((ROOT / 'deploy/docker/operations.sh').as_posix()),
                               compose=' '.join('-f ' + shlex.quote((ROOT / 'deploy/docker' / name).as_posix())
                                                for name in compose_files)).encode(),
     }
