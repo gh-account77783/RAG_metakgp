@@ -137,8 +137,11 @@ file to another. Name it in the profile:
           "key_file": "/srv/graphmind-private/facts-key", "requests_per_minute": 60}
 ```
 
-It may be any OpenAI-compatible service. `--facts`, or `"facts": true`, uses the
-model that answers instead, including one on this computer. **Every passage you upload is sent to
+It may be any OpenAI-compatible service, including the one that answers: give the same
+address, model and key again. Its `requests_per_minute` is counted on its own, so if both use
+one key, keep the two limits within that key's limit. With models on this computer, write
+`"facts": "ollama"`: the answering model reads facts, and questions go first. `--facts` in
+the setup does this for you with the answering model. **Every passage you upload is sent to
 it**, about one request for each, so check its price first. A file can be searched
 at once; its facts follow in the background. They are deleted with their file.
 

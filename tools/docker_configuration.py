@@ -185,12 +185,12 @@ def model_settings(profile):
         if not profile.get(field):
             raise ValueError(f'These models need {field}, a private file holding only the API key')
         secret[setting] = key_text(profile[field])
-    if profile.get('facts') is not None:  # Reads every uploaded passage with a model of its own.
+    if profile.get('facts') is not None:  # Reads every uploaded passage with a model named here in full.
         facts = profile['facts']
-        if facts is True:
-            return {**values, **facts_from_answers(profile, values)}, {
-                **secret, **({'GRAPHMIND_FACTS_API_KEY': secret['GRAPHMIND_OPENAI_API_KEY']}
-                             if 'GRAPHMIND_OPENAI_API_KEY' in secret else {})}
+        if facts == 'ollama':  # The model on this computer, which lets questions go first.
+            if profile['models'] != 'ollama':
+                raise ValueError('facts can be read by ollama only when ollama answers too')
+            return {**values, 'facts_provider': 'ollama'}, secret
         names = {'base_url', 'model', 'key_file'}
         if not isinstance(facts, dict) or not names <= set(facts) <= names | {'requests_per_minute'}:
             raise ValueError('facts needs base_url, model and key_file, and may set requests_per_minute')
@@ -200,20 +200,6 @@ def model_settings(profile):
                       facts_requests_per_minute=facts.get('requests_per_minute', 0))
         secret['GRAPHMIND_FACTS_API_KEY'] = key_text(facts['key_file'])
     return values, secret
-
-
-def facts_from_answers(profile, values):
-    """Read facts with the model that answers."""
-    if profile['models'] == 'ollama':
-        return {'facts_provider': 'ollama'}
-    if values['answer_provider'] != 'openai':
-        raise ValueError('facts needs its own base_url, model and key_file with these models')
-    limit = values.get('openai_requests_per_minute', 0)
-    if limit == 1:
-        raise ValueError('facts needs a limit of at least 2 requests a minute')
-    # Both use one key, so they share its limit.
-    return {'facts_base_url': values['openai_base_url'], 'facts_model': values['answer_model'],
-            'facts_requests_per_minute': limit // 2, 'openai_requests_per_minute': limit - limit // 2}
 
 
 def endpoints(profile):
@@ -331,7 +317,9 @@ def render(profile, output):
         enabled_engines=['graphmind'], retrieval_profile='hybrid', retrieval_graph_scope='document',
         chroma_mode='http', chroma_host='127.0.0.1', chroma_port=18001,
         ollama_base_url='http://127.0.0.1:11434', embedding_base_url='http://127.0.0.1:11434',
-        answer_max_retries=0, max_concurrent_queries=1,
+        answer_max_retries=0,
+        # One graphics card answers one question at a time; a hosted service answers several.
+        max_concurrent_queries=1 if profile['models'] == 'ollama' else 4,
         redis_url='redis://127.0.0.1:6379/0', metrics_port=18002,
         neo4j_uri='bolt://127.0.0.1:7687', public_base_url=values['GRAPHMIND_PUBLIC_BASE_URL'],
         identity_issuer_url=values['GRAPHMIND_IDENTITY_ISSUER_URL'],
@@ -379,7 +367,7 @@ def render(profile, output):
 
 
 def quick_profile(models, key_file=None, models_dir=None, monitoring=False, *, base_url=None, answer_model=None,
-                  search_model=None, dimension=None, facts=False, gpu=False):
+                  search_model=None, dimension=None, facts=False, facts_limit=None, gpu=False):
     """The smallest profile: this computer only, with one choice of models."""
     profile = {'schema_version': 2, 'mode': 'local', 'models': models}
     if models == 'custom':
@@ -394,8 +382,16 @@ def quick_profile(models, key_file=None, models_dir=None, monitoring=False, *, b
         raise ValueError('--base-url, --search-model and --dimension are for custom models')
     elif answer_model:
         profile['answer_model'] = answer_model
-    if facts:
-        profile['facts'] = True
+    if facts:  # The answering model reads facts too, named again in full.
+        if models == 'ollama':
+            profile['facts'] = 'ollama'
+        elif models in ('nvidia', 'custom'):
+            profile['facts'] = {'base_url': base_url or MODELS['nvidia']['openai_base_url'],
+                                'model': answer_model or MODELS['nvidia']['answer_model'], 'key_file': key_file}
+            if facts_limit:
+                profile['facts']['requests_per_minute'] = facts_limit
+        else:
+            raise ValueError('--facts needs nvidia, ollama or custom models')
     if gpu:
         profile['gpu'] = True
     if key_file and models != 'custom':
@@ -449,12 +445,13 @@ def main():
     parser.add_argument('--search-model', help="that service's embedding model; without one, search runs here")
     parser.add_argument('--dimension', type=int, help="how many numbers that model's vectors hold")
     parser.add_argument('--facts', action='store_true', help='also connect facts across files; reads every passage')
+    parser.add_argument('--facts-limit', type=int, help='requests a minute for reading facts; none means no limit')
     parser.add_argument('--gpu', action='store_true', help="use this computer's NVIDIA graphics card, for ollama")
     parser.add_argument('--models-dir', help='retained models, for ollama')
     parser.add_argument('--monitoring', action='store_true', help='add Grafana charts on http://localhost:3000')
     args = parser.parse_args()
     quick = {name: getattr(args, name) for name in ('key_file', 'models_dir', 'monitoring', 'base_url', 'answer_model',
-                                                    'search_model', 'dimension', 'facts', 'gpu')}
+                                                    'search_model', 'dimension', 'facts', 'facts_limit', 'gpu')}
     if args.profile and any(quick.values()):
         parser.error('Put every other choice inside the profile')
     if sys.platform != 'linux':

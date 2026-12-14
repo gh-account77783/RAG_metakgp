@@ -65,9 +65,17 @@ MENU
   case "$models" in nvidia|ollama|custom)
     echo
     echo "Connecting facts helps with questions that need more than one file. For that, the model reads"
-    echo "every passage you upload, in the background: about one request for each."
+    echo "every passage you upload, in the background: about one request for each. The model that answers"
+    echo "does it; another model can be named later in a profile (deploy/docker/README.md)."
     read -rp "Connect facts across files? (y/N) " value
-    case "$value" in [yY]*) more+=(--facts) ;; esac ;; esac
+    case "$value" in [yY]*)
+      more+=(--facts)
+      if [ "$models" != ollama ]; then
+        echo "Your service may limit requests a minute; reading facts and answering both count."
+        read -rp "Requests a minute for reading facts (empty for no limit): " value
+        case "$value" in '') ;; *[!0-9]*) fail "Give a whole number, or leave it empty." ;;
+          *) more+=(--facts-limit "$value") ;; esac
+      fi ;; esac ;; esac
   key=()
   case "$models" in nvidia|bedrock|custom)
     read -rsp "Paste your key and press Enter (it stays hidden): " value; echo

@@ -14,7 +14,7 @@ import yaml
 
 from graphmind.config import Settings
 from tests.support.paths import REPOSITORY
-from tools.docker_configuration import OLLAMA_IMAGE, prepare, quick_profile, render
+from tools.docker_configuration import MODELS, OLLAMA_IMAGE, prepare, quick_profile, render
 from tools.identity_configuration import render_realm
 
 DEPLOY = REPOSITORY / 'deploy/docker'
@@ -122,6 +122,15 @@ class DockerConfigurationTests(unittest.TestCase):
         shown = json.dumps(report) + (output / 'reader.toml').read_text() + (output / 'compose.env').read_text()
         self.assertNotIn('fixture-nvidia-key-value', shown)
 
+    def test_questions_wait_their_turn_and_hosted_models_answer_several_at_once(self):
+        prepare(self.profile, self.root / 'hosted')
+        hosted = self.load(self.root / 'hosted')
+        self.assertEqual((hosted.max_concurrent_queries, hosted.query_queue_timeout_seconds), (4, 30.0))
+        prepare({**self.custom(), 'models': 'ollama', 'answers': None, 'search': None}, self.root / 'local')
+        # One graphics card answers one question at a time; the others wait rather than fail.
+        local = self.load(self.root / 'local')
+        self.assertEqual((local.max_concurrent_queries, local.query_queue_timeout_seconds), (1, 30.0))
+
     def test_reading_facts_has_its_own_model_and_private_key(self):
         (self.root / 'facts-key').write_text('fixture-facts-key-value\n')
         facts = {'base_url': 'https://models.example.test/v1', 'model': 'maker/reader-1',
@@ -193,19 +202,38 @@ class DockerConfigurationTests(unittest.TestCase):
                 prepare({**good, **wrong}, output)
             self.assertFalse(output.exists())
 
-    def test_the_answering_model_can_read_facts_too(self):
-        prepare(self.custom(facts=True, answers={**self.custom()['answers'], 'requests_per_minute': 25}),
-                self.root / 'facts')
+    def test_the_answering_model_can_read_facts_when_named_again(self):
+        answers = {**self.custom()['answers'], 'requests_per_minute': 25}
+        facts = {key: answers[key] for key in ('base_url', 'model', 'key_file')}
+        prepare(self.custom(answers=answers, facts=facts), self.root / 'facts')
         settings = self.load(self.root / 'facts')
         self.assertEqual((settings.facts_base_url, settings.facts_model, settings.facts_api_key),
                          (settings.openai_base_url, settings.answer_model, settings.openai_api_key))
-        # One key has one limit, so the two share it.
-        self.assertEqual((settings.openai_requests_per_minute, settings.facts_requests_per_minute), (13, 12))
-        with self.assertRaises(ValueError):
-            prepare({**self.profile, 'facts': True}, self.root / 'bedrock-facts')
-        prepare({**self.custom(), 'models': 'ollama', 'answers': None, 'search': None, 'facts': True},
+        # Nothing is taken from the answers' limit behind the developer's back.
+        self.assertEqual((settings.openai_requests_per_minute, settings.facts_requests_per_minute), (25, 0))
+        # The old shortcut is gone: facts are always described in full.
+        for profile in (self.custom(facts=True), {**self.profile, 'facts': True}):
+            with self.subTest(models=profile['models']), self.assertRaises(ValueError):
+                prepare(profile, self.root / 'shortcut')
+        prepare({**self.custom(), 'models': 'ollama', 'answers': None, 'search': None, 'facts': 'ollama'},
                 self.root / 'local-facts')
         self.assertEqual(self.load(self.root / 'local-facts').facts_provider, 'ollama')
+        with self.assertRaises(ValueError):
+            prepare({**self.custom(), 'facts': 'ollama'}, self.root / 'hosted-ollama-facts')
+
+    def test_quick_setup_names_the_fact_model_in_full(self):
+        nvidia = quick_profile('nvidia', key_file='/keys/nvidia', facts=True, facts_limit=10)
+        self.assertEqual(nvidia['facts'], {'base_url': 'https://integrate.api.nvidia.com/v1',
+                                           'model': MODELS['nvidia']['answer_model'],
+                                           'key_file': '/keys/nvidia', 'requests_per_minute': 10})
+        custom = quick_profile('custom', key_file='/keys/k', base_url='https://models.example.test/v1',
+                               answer_model='maker/chat-1', facts=True)
+        self.assertEqual(custom['facts'], {'base_url': 'https://models.example.test/v1', 'model': 'maker/chat-1',
+                                           'key_file': '/keys/k'})
+        self.assertEqual(quick_profile('ollama', facts=True)['facts'], 'ollama')
+        for models in ('bedrock', 'diagnostic'):
+            with self.subTest(models=models), self.assertRaises(ValueError):
+                quick_profile(models, key_file='/keys/x' if models == 'bedrock' else None, facts=True)
 
     def test_models_on_this_computer_are_downloaded_into_a_private_folder(self):
         with patch('tools.docker_configuration.os.getgid', create=True, return_value=1000), \
@@ -234,7 +262,8 @@ class DockerConfigurationTests(unittest.TestCase):
         profile = quick_profile('custom', key, base_url='https://models.example.test/v1', answer_model='m',
                                 search_model='s', dimension=768, facts=True)
         self.assertEqual((profile['answers']['key_file'], profile['search'], profile['facts']),
-                         (key, {'model': 's', 'dimension': 768}, True))
+                         (key, {'model': 's', 'dimension': 768},
+                          {'base_url': 'https://models.example.test/v1', 'model': 'm', 'key_file': key}))
         self.assertEqual(quick_profile('custom', key, base_url='https://x.test', answer_model='m')['search'], 'ollama')
         for values in ({'base_url': 'https://x.test'}, {'base_url': 'https://x.test', 'answer_model': 'm',
                                                         'search_model': 's'}):
