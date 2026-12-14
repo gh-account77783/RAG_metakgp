@@ -87,6 +87,7 @@ class ConnectionSearch:
         seen = dict.fromkeys(name for fact, _ in first for name in ends(fact))
         alike: dict[tuple[str, str], float] = {}
         edges: dict[str, dict] = {}
+        linked: dict[tuple[str, str], str] = {}  # (passage, name id) -> the name a link in it gives.
         frontier = list(seen)
         for _ in range(HOPS):
             spelled = self.graph.alike(installation, frontier)
@@ -94,9 +95,14 @@ class ConnectionSearch:
             around = [*frontier, *(other for _, other, _ in spelled)]
             rows = self.graph.connected(installation, around, active_version_ids=version_ids, limit=MOST_LINKS)
             edges.update({row["fact_id"]: row for row in rows})
+            # A link such as [[Atlas]] says the passage is about that name too.
+            names = self.facts.metadata.reference_names(sorted({row["chunk_id"] for row in rows}))
+            fresh = {(chunk, self.facts.name_id(name)): name for chunk, given in names.items() for name in given}
+            linked.update(fresh)
             frontier = [name for name in dict.fromkeys([
                 *(other for _, other, _ in spelled),
-                *(row[end] for row in rows for end in ("subject_id", "object_id"))]) if name not in seen]
+                *(row[end] for row in rows for end in ("subject_id", "object_id")),
+                *(name for _, name in fresh)]) if name not in seen]
             seen.update(dict.fromkeys(frontier))
             if not frontier:
                 break
@@ -108,7 +114,10 @@ class ConnectionSearch:
         named = {name for fact in facts.values() for name in ends(fact)}
         alike = {pair: score for pair, score in alike.items() if set(pair) <= named}
 
-        mentions = sorted({(name, fact.chunk_id) for fact in facts.values() for name in ends(fact)})
+        passages = {fact.chunk_id for fact in facts.values()}
+        linked = {pair: text for pair, text in linked.items() if pair[0] in passages and pair[1] in named}
+        mentions = sorted({(name, fact.chunk_id) for fact in facts.values() for name in ends(fact)}
+                          | {(name, chunk) for chunk, name in linked})
         links = [(*ends(fact), 1.0) for fact in facts.values()]
         links += [(name, chunk, 1.0) for name, chunk in mentions]
         links += [(*pair, score) for pair, score in alike.items()]
@@ -124,14 +133,30 @@ class ConnectionSearch:
             if best > 0 and score > 0:
                 start[chunk] = PASSAGE_WEIGHT * score / best * max(start.values())
         scores = page_rank(sorted(links), start)
-        passages = {fact.chunk_id for fact in facts.values()}
         ranked = sorted((chunk for chunk in passages if scores.get(chunk, 0.0) > 0),
                         key=lambda chunk: (-scores[chunk], chunk))[:self.limit]
-        chains = self._chains(ranked, [fact for fact, _ in first], facts, alike, ends)
+        chains = self._chains(ranked, [fact for fact, _ in first], facts, alike, ends,
+                              self._link_steps(linked, facts, ends))
         return Connections(tuple(fact.sentence for fact, _ in first), tuple(ranked), chains)
 
     @staticmethod
-    def _chains(passages, first, facts, alike, ends) -> dict[str, tuple[dict[str, str], ...]]:
+    def _link_steps(linked, facts, ends) -> list[tuple[str, str, Fact]]:
+        """Each link as a step from the names its passage states to the name it gives."""
+        spelled = {name: text for fact in facts.values()
+                   for name, text in zip(ends(fact), (fact.subject, fact.object))}
+        steps = []
+        for (chunk, name), text in sorted(linked.items()):
+            stated = [fact for fact in facts.values() if fact.chunk_id == chunk]
+            if not stated:
+                continue
+            source = min(stated, key=lambda item: item.fact_id)
+            step = Fact(f"link:{chunk}:{name}", source.version_id, source.document_id, chunk,
+                        source.display_name, "links to", spelled.get(name, text), source.display_name)
+            steps += [(one, name, step) for fact in stated for one in ends(fact)]
+        return steps
+
+    @staticmethod
+    def _chains(passages, first, facts, alike, ends, link_steps=()) -> dict[str, tuple[dict[str, str], ...]]:
         """For each passage, the shortest run of facts from the question to it."""
         path: dict[str, tuple[Fact, ...]] = {}
         for fact in first:
@@ -145,6 +170,8 @@ class ConnectionSearch:
         for one, other in alike:
             beside.setdefault(one, []).append((other, None))
             beside.setdefault(other, []).append((one, None))
+        for one, other, step in link_steps:
+            beside.setdefault(one, []).append((other, step))
         line = list(path)
         for name in line:  # Grows as it goes.
             for other, fact in beside.get(name, ()):

@@ -132,7 +132,8 @@ Access to Docker is full administration of the installation.
 ## Connected facts
 
 A model can read facts in your files so that a question can follow them from one
-file to another. Name it in the profile:
+file to another. A link written as `[[Name]]` counts too: it leads to what other files say
+about that name. Name the model in the profile:
 
 ```json
 "facts": {"base_url": "https://models.example.com/v1", "model": "model-name",

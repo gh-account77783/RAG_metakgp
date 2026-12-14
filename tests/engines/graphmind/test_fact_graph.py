@@ -419,6 +419,42 @@ class AnsweringTests(FactCase):
         # The reranker is told what is already known, so it can see why the second passage matters.
         self.assertIn("Ravi works on Payments team", app.hybrid.reranker.questions[-1])
 
+    def linked(self, atlas_collection="default"):
+        """The notes name Atlas only in a link; Atlas's own file says who manages it."""
+        notes, atlas = "Ravi wrote the launch notes; see [[Atlas]].", "Atlas is managed by Asha."
+        self.model = StandIn({notes: [("Ravi", "wrote", "launch notes")], atlas: [("Atlas", "is managed by", "Asha")]})
+        app = self.start()
+        self.upload(app, "notes.txt", notes)
+        found = self.upload(app, "Atlas.txt", atlas, collection=atlas_collection)
+        self.drain(app)
+        self.hide(app, found)
+        version = app.indexes.ready(found, "graphmind").source_version_id
+        search = app.facts.fact_vector.search
+
+        def without(*args, **keywords):  # The question does not resemble Atlas's fact either.
+            keywords["active_version_ids"] = set(keywords["active_version_ids"]) - {version}
+            return search(*args, **keywords)
+        patcher = patch.object(app.facts.fact_vector, "search", side_effect=without)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return app, found
+
+    def test_a_link_in_the_text_leads_to_the_file_it_names(self):
+        app, atlas = self.linked()
+        evidence = app.retrieval.retrieve("Who manages what Ravi wrote about?")
+        found = [item for item in evidence if item.document_id == atlas]
+        self.assertEqual([item.via for item in found], ["connections"])
+        chain = found[0].as_dict()["connections"]
+        self.assertIn(("notes.txt", "links to", "Atlas"), [(step["subject"], step["relation"], step["object"])
+                                                         for step in chain])
+
+    def test_a_link_never_leads_into_files_the_caller_may_not_read(self):
+        app, atlas = self.linked(atlas_collection="private")
+        context = QueryContext(collection_ids=frozenset({"default"}))
+        evidence = app.answers.search("Who manages what Ravi wrote about?", context=context)
+        self.assertFalse([item for item in evidence if item.document_id == atlas])
+        self.assertNotIn("Asha", str([item.as_dict() for item in evidence]))
+
     def test_switched_off_the_search_is_exactly_as_before(self):
         app = self.example(graph_search=False)
         self.assertFalse([item for item in app.retrieval.retrieve(self.QUESTION) if item.document_id == self.teams])

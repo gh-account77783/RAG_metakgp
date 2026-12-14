@@ -330,6 +330,18 @@ class MetadataStore:
         )
         return value
 
+    def reference_names(self, chunk_ids: Sequence[str]) -> dict[str, tuple[str, ...]]:
+        """The names each passage links to, such as [[Atlas]]."""
+        found: dict[str, tuple[str, ...]] = {}
+        with self.connection() as connection:
+            for start in range(0, len(chunk_ids), 500):
+                part = list(chunk_ids[start:start + 500])
+                rows = connection.execute(
+                    f"SELECT chunk_id, reference_names FROM chunks WHERE chunk_id IN ({','.join('?' * len(part))})",
+                    part).fetchall()
+                found.update({str(row[0]): tuple(json.loads(str(row[1]))) for row in rows if row[1] != "[]"})
+        return found
+
     def reading_facts(self) -> bool:
         """Whether new uploads are read into the fact graph. On unless an administrator turned it off."""
         with self.connection() as connection:
