@@ -5,7 +5,8 @@
 #   gm upgrade                back up, build and start this source's version; go back if it fails
 # GraphMind stops for about a minute while a backup is made, because Neo4j's free
 # edition cannot copy itself while it runs. A backup keeps documents deleted after it
-# was made until the backup itself is removed; only the newest few are kept.
+# was made until the backup itself is removed. GraphMind never removes a backup:
+# keeping, copying and deleting them is up to you.
 set -eu
 
 gm=$1; action=${2:-}; shift 2 || true
@@ -15,7 +16,6 @@ project=$COMPOSE_PROJECT_NAME
 tag=${GRAPHMIND_IMAGE_TAG:-local}
 app="$project-app:$tag"
 backups="$folder/backups"
-keep=${GM_KEEP_BACKUPS:-3}
 # Models are downloaded again and logs are not needed; everything else is kept.
 VOLUMES="app_data chroma_data neo4j_data postgres_data keycloak_data caddy_data"
 
@@ -59,8 +59,6 @@ backup() {
   chmod 600 "$backups/$name.tar.gz"
   rm -rf "$work"; trap - EXIT
   "$gm" start >/dev/null 2>&1
-  # Only the newest backups are kept: each one holds every document as it was.
-  ls -1t "$backups"/graphmind-*.tar.gz 2>/dev/null | tail -n "+$((keep + 1))" | while read -r old; do rm -f "$old"; done
   say "$backups/$name.tar.gz"
 }
 

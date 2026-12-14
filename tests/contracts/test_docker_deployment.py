@@ -343,6 +343,9 @@ class DockerConfigurationTests(unittest.TestCase):
         self.assertIn('--exclude=./models', script)
         self.assertIn('chmod 600', script)
         self.assertIn('umask 077', script)
+        # Backups are the developer's to keep or remove; nothing here deletes one.
+        self.assertNotIn('rm -f', script)
+        self.assertNotIn('GM_KEEP_BACKUPS', script)
         # A restore asks first, and refuses another installation's backup.
         self.assertIn('Type yes', script)
         self.assertIn('belongs to another installation', script)

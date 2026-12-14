@@ -138,9 +138,9 @@ gm upgrade                         # after updating this source folder
 ```
 
 A backup holds every document, index, account, app and setting. GraphMind
-stops for about a minute while it is made, and only the newest three are kept
-(`GM_KEEP_BACKUPS` changes that). Downloaded models are left out; they are
-fetched again. **A backup keeps documents deleted after it was made** until the
+stops for about a minute while it is made. GraphMind never deletes a backup:
+keeping, copying and removing them is up to you. Downloaded models are left
+out; they are fetched again. **A backup keeps documents deleted after it was made** until the
 backup itself is removed, so delete old backups when you delete sensitive files.
 Copy backups to another machine yourself; they are only as safe as where they are.
 
