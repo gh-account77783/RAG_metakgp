@@ -21,7 +21,9 @@ for sentence in answer.sentences:
 
 | Call | Does |
 | --- | --- |
-| `rag.ask(question, collections=, documents=, remove_unsupported=)` | Answers from your documents |
+| `rag.ask(question, collections=, documents=, remove_unsupported=, use_graph=)` | Answers from your documents |
+| `rag.search(question, collections=, documents=, limit=, use_graph=)` | Passages for your own model, best first |
+| `rag.verify(sentences, sources, question=)` | Checks sentences written anywhere against sources you give |
 | `rag.upload(path)` or `rag.upload(data, "name.pdf")` | Adds a document, or replaces one with the same name |
 | `rag.documents()`, `rag.document(id)`, `rag.delete(id)` | Lists, checks, erases |
 | `rag.collections()`, `rag.create_collection(name)` | Groups documents |

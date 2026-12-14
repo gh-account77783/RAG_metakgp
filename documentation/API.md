@@ -32,6 +32,8 @@ get a new token and try once more. Your app sees only its own documents.
 | `POST /v1/documents` | Uploads a file (form field `file`, optional `collection_id`). The same name in a collection replaces the old one. | 202, a document and a job |
 | `GET /v1/jobs/{id}` | Follows an upload or deletion: `queued`, `running`, `succeeded`, `failed` | 200 |
 | `POST /v1/answer` | Answers a question | 200 |
+| `POST /v1/search` | Finds the passages an answer would use, for your own model; writes no answer | 200 |
+| `POST /v1/verify` | Checks sentences written anywhere against sources you send | 200 |
 | `GET /v1/documents`, `GET /v1/documents/{id}` | Lists or checks documents: `processing`, `ready`, `failed` | 200 |
 | `DELETE /v1/documents/{id}` | Hides a document at once; its job erases the text and files | 202, a job |
 | `GET /v1/collections`, `POST /v1/collections` | Lists or creates collections (`{"name": "..."}`) | 200, 201 |
@@ -83,6 +85,30 @@ The check is made by a model and can be wrong in either direction.
 Asking exactly the same question again within an hour may return the same answer
 at once, with `"cached": true` in `verification`. A changed document is never
 answered from memory.
+
+## Searching with your own model
+
+```json
+{"question": "When does the contract end?", "limit": 10, "use_graph": true}
+```
+
+`collection_ids` and `document_ids` work as for asking. The reply lists the
+passages, best first, each with `document_id`, `version_id`, `display_name`,
+`locator`, `text` and `score`. Nothing is sent to an answer model.
+
+## Checking any answer
+
+```json
+{"question": "When does the gate open?",
+ "sentences": [{"text": "The gate opens at 06:30.", "source_ids": ["s1"]}],
+ "sources": [{"source_id": "s1", "title": "Harbour guide", "text": "The harbour gate opens at 06:30."}]}
+```
+
+Each sentence is checked against the sources it names, or against all of them if
+it names none. Up to 30 sentences and 20 sources of 8,000 characters each. The
+reply labels every sentence `supported`, `unsupported` or `unchecked`, and says
+whether the `check` is `complete`. Your stored documents are not read, so this
+works with answers from any system.
 
 ## Errors
 

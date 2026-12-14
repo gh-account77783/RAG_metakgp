@@ -151,6 +151,56 @@ class Question(Model):
     use_graph: bool = Field(True, strict=True, description="Also search through connected facts, if any were read.")
 
 
+class SearchRequest(Model):
+    question: str = Field(min_length=1, max_length=2000)
+    collection_ids: list[str] | None = Field(None, max_length=100, description="Search only these collections.")
+    document_ids: list[str] = Field([], max_length=16, description="Search only these documents.")
+    limit: int = Field(10, ge=1, le=20, strict=True, description="How many passages, best first.")
+    use_graph: bool = Field(True, strict=True, description="Also search through connected facts, if any were read.")
+
+
+class Passage(BaseModel):
+    document_id: str
+    version_id: str
+    display_name: str
+    locator: str
+    text: str
+    score: float
+    connections: list["Connection"] = Field([], description="For a passage found only through connected facts.")
+
+
+class Passages(BaseModel):
+    passages: list[Passage]
+
+
+class GivenSource(Model):
+    source_id: str = Field(min_length=1, max_length=64)
+    text: str = Field(min_length=1, max_length=8000)
+    title: str = Field("", max_length=200)
+
+
+class GivenSentence(Model):
+    text: str = Field(min_length=1, max_length=2000)
+    source_ids: list[str] = Field([], max_length=20, description="Empty means every source given.")
+
+
+class VerifyRequest(Model):
+    question: str = Field("", max_length=2000, description="Explains the sentences; never used as a source.")
+    sentences: list[GivenSentence] = Field(min_length=1, max_length=30)
+    sources: list[GivenSource] = Field(min_length=1, max_length=20)
+
+
+class CheckedSentence(BaseModel):
+    text: str
+    source_ids: list[str]
+    support: Literal["supported", "unsupported", "unchecked"]
+
+
+class Verification(BaseModel):
+    sentences: list[CheckedSentence]
+    check: Literal["complete", "incomplete"] = Field(description="incomplete: some sentences could not be checked.")
+
+
 class Sentence(Model):
     text: str
     citation_ids: list[str]
@@ -309,6 +359,14 @@ def create_api(settings: Settings, library: DocumentLibrary, reader: ReaderServi
         principal = request.state.principal
         return principal, access_for(principal, metadata, write_scope=settings.identity_write_scope)
 
+    def narrowed(access: Access, collection_ids: list[str] | None) -> Access:
+        if collection_ids is None:
+            return access
+        wanted = frozenset(collection_ids)
+        if any(not access.can_read(item) or not metadata.collection_exists(item) for item in wanted):
+            raise CollectionNotFoundError("Collection is unavailable")
+        return Access(wanted)
+
     def upload_target(principal: IdentityPrincipal, access: Access, collection_id: str | None) -> str:
         if collection_id:
             return library.check_target(collection_id, access)
@@ -379,15 +437,31 @@ def create_api(settings: Settings, library: DocumentLibrary, reader: ReaderServi
     async def answer(request: Request, body: Question):
         """Answers only from your documents. Each sentence says which sources support it."""
         _, access = caller(request)
-        if body.collection_ids is not None:
-            wanted = frozenset(body.collection_ids)
-            if any(not access.can_read(item) or not metadata.collection_exists(item) for item in wanted):
-                raise CollectionNotFoundError("Collection is unavailable")
-            access = Access(wanted)
+        access = narrowed(access, body.collection_ids)
         result = await run(reader.ask, body.question, request=request, access=access,
                            document_ids=tuple(body.document_ids), remove_unsupported=body.unsupported == "remove",
                            use_graph=body.use_graph)
         reader.validate_result(result, access=access)
         return result
+
+    @api.post("/search", response_model=Passages, summary="Find passages, for your own model")
+    async def search(request: Request, body: SearchRequest):
+        """The passages an answer would be written from, best first. No answer is written."""
+        _, access = caller(request)
+        access = narrowed(access, body.collection_ids)
+        found = await run(reader.search_documents, body.question, request=request, access=access, limit=body.limit,
+                          document_ids=tuple(body.document_ids), use_graph=body.use_graph)
+        reader.validate_result(found, access=access)
+        return {"passages": [{**item, "text": item["excerpt"]} for item in found["results"]]}
+
+    @api.post("/verify", response_model=Verification, summary="Check any answer against sources you give")
+    async def verify(request: Request, body: VerifyRequest):
+        """Labels each sentence supported or not by the sources named for it. Your stored documents are not read."""
+        names = [item.source_id for item in body.sources]
+        if len(set(names)) != len(names) or any(name not in names for item in body.sentences
+                                                for name in item.source_ids):
+            raise ValueError("Each source needs its own id, and sentences may name only those")
+        return await run(reader.verify, body.question, [item.model_dump() for item in body.sentences],
+                         [item.model_dump() for item in body.sources])
 
     return ApiBoundary(api, authority, settings, limit)

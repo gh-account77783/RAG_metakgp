@@ -176,6 +176,19 @@ class AnswerService:
         finally:
             self._capacity.release()
 
+    def verify(self, sentences: Sequence[AnswerSentence], evidence: Sequence[Evidence],
+               question: str = "") -> tuple[tuple[AnswerSentence, ...], bool]:
+        """Check sentences written anywhere against the passages given. True when every one was checked."""
+        if not self._acquire_capacity():
+            raise QueryCapacityError("Query capacity is full")
+        try:
+            check_claims = getattr(self.provider, "check", None) if self.check_answers else None
+            judge = check_claims and (lambda claims: check_claims(claims, question))
+            labelled, check = check_sentences(sentences, evidence, judge, question)
+            return labelled, check == "complete"
+        finally:
+            self._capacity.release()
+
     def query_with_evidence(self, question: str, **options: Any) -> tuple[QueryResult, tuple[Evidence, ...]]:
         if self.question_lock is None:
             return self._query_with_evidence(question, **options)

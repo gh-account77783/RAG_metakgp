@@ -90,6 +90,16 @@ class Answer:
         return self.found and bool(self.sentences) and all(item.supported for item in self.sentences)
 
 
+@dataclass(frozen=True)
+class Passage:
+    document_id: str
+    version_id: str
+    name: str
+    locator: str
+    text: str
+    score: float
+
+
 class GraphMind:
     """A connection for one app. Safe to share between threads."""
 
@@ -152,6 +162,29 @@ class GraphMind:
                           for item in raw["sentences"])
         return Answer(raw["answer"], raw["outcome"] == "answer", sentences, tuple(sources.values()),
                       raw["request_id"], raw)
+
+    def search(self, question: str, *, collections: Iterable[str] | None = None, documents: Iterable[str] = (),
+               limit: int = 10, use_graph: bool = True) -> list[Passage]:
+        """The passages an answer would come from, best first, for your own model to use."""
+        body: dict[str, Any] = {"question": question, "document_ids": list(documents), "limit": limit,
+                                "use_graph": use_graph}
+        if collections is not None:
+            body["collection_ids"] = list(collections)
+        return [Passage(item["document_id"], item["version_id"], item["display_name"], item["locator"],
+                        item["text"], item["score"]) for item in self._call("POST", "/search", json=body)["passages"]]
+
+    def verify(self, sentences: Iterable[str | tuple[str, Iterable[str]]], sources: dict[str, str], *,
+               question: str = "") -> list[tuple[str, str]]:
+        """Check sentences written anywhere against sources you give (id to text).
+
+        A sentence may name the ids of its sources as (text, ids); otherwise all are used.
+        Returns (sentence, "supported" | "unsupported" | "unchecked") for each.
+        """
+        given = [{"text": item} if isinstance(item, str) else {"text": item[0], "source_ids": list(item[1])}
+                 for item in sentences]
+        reply = self._call("POST", "/verify", json={"question": question, "sentences": given, "sources": [
+            {"source_id": key, "text": text} for key, text in sources.items()]})
+        return [(item["text"], item["support"]) for item in reply["sentences"]]
 
     # Documents ----------------------------------------------------------------
 

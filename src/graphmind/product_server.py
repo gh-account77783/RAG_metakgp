@@ -86,7 +86,8 @@ _ROUTES = {"/", "/login", "/auth/callback", "/auth/refresh", "/logout",
            "/api/admin", "/api/admin/facts",
            "/health/live", "/health/ready", "/mcp",
            "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
-           "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/openapi.json"}
+           "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/search",
+           "/v1/verify", "/v1/openapi.json"}
 
 
 def _route_name(path: str) -> str:

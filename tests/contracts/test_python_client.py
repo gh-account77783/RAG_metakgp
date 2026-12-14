@@ -87,6 +87,14 @@ class UseTests(ClientCase):
             self.assertTrue(self.rag.ask("When does the harbour gate open?", use_graph=False).found)
             self.assertIs(asked.call_args.kwargs["use_graph"], False)
 
+    def test_passages_for_your_own_model_and_a_check_for_any_answer(self):
+        self.rag.upload(b"The harbour gate opens at 06:30 every day.", "guide.txt")
+        passages = self.rag.search("When does the harbour gate open?", limit=5)
+        guide = next(item for item in passages if item.name == "guide.txt")
+        self.assertIn("06:30", guide.text)
+        checked = self.rag.verify(["The gate opens at 09:00."], {"guide": guide.text})
+        self.assertEqual(checked, [("The gate opens at 09:00.", "unsupported")])
+
     def test_a_file_that_cannot_be_processed_is_reported(self):
         for content, name, status in ((b"MZ", "program.exe", 415), (b"", "empty.txt", 422)):
             with self.subTest(name=name), self.assertRaises(GraphMindError) as caught:

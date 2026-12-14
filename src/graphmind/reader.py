@@ -54,6 +54,17 @@ class ReaderService:
             context=self._context(engine_id, document_ids, access, use_graph))[:limit]
         return {"query": query, "results": [self._evidence(item) for item in evidence]}
 
+    def verify(self, question: str, sentences: list[dict[str, Any]], sources: list[dict[str, str]]) -> dict[str, Any]:
+        """Label sentences written anywhere against the sources given. Stored documents are never read."""
+        from .rag.components.contracts import AnswerSentence, Evidence
+        everything = tuple(item["source_id"] for item in sources)
+        evidence = [Evidence(item["source_id"], "", "", item.get("title") or item["source_id"], "given",
+                             item["text"], "given", 1.0) for item in sources]
+        asked = [AnswerSentence(item["text"], tuple(item.get("source_ids") or everything)) for item in sentences]
+        labelled, complete = self.application.answers.verify(asked, evidence, question)
+        return {"sentences": [{"text": item.text, "source_ids": list(item.citation_ids), "support": item.support.value}
+                              for item in labelled], "check": "complete" if complete else "incomplete"}
+
     def ask(self, question: str, *, access: Access, cancel_event: threading.Event | None = None,
             engine_id: str = "graphmind", document_ids: tuple[str, ...] = (),
             remove_unsupported: bool = False, use_graph: bool = True) -> dict[str, Any]:
