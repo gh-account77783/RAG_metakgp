@@ -51,9 +51,9 @@ MODELS = {
 KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
         'nvidia': ('nvidia_key_file', 'GRAPHMIND_OPENAI_API_KEY')}
 REQUIRED = {'schema_version', 'mode', 'models'}
-OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email', 'smtp_file',
+OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email',
             'google_file', 'models_dir', 'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
-            'reranker_model', 'local_reranker', 'signup', 'monitoring', 'facts', 'answers', 'search', 'ranking', 'gpu'}
+            'reranker_model', 'local_reranker', 'monitoring', 'facts', 'answers', 'search', 'ranking', 'gpu'}
 LOCAL_PORTS = (8000, 8001)
 # Saves typing the long Compose command, and keeps admin commands from restarting anything.
 LAUNCHER = """#!/bin/sh
@@ -232,26 +232,6 @@ def dotenv(values):
                    for key, value in values.items()).encode()
 
 
-def smtp_settings(path):
-    values = json.loads(Path(path).read_text(encoding='utf-8-sig'))
-    if not isinstance(values, dict) or not {'host', 'port', 'from', 'starttls', 'ssl', 'auth'} <= values.keys():
-        raise ValueError('SMTP JSON needs host/port/from/starttls/ssl/auth')
-    if not all(isinstance(v, str) and '\n' not in v and '\r' not in v for v in values.values()):
-        raise ValueError('SMTP settings must be single-line strings')
-    if values['starttls'] not in {'true', 'false'} or values['ssl'] not in {'true', 'false'}:
-        raise ValueError('SMTP TLS flags must be true or false')
-    if (values['starttls'] == 'true') == (values['ssl'] == 'true'):
-        raise ValueError('Choose STARTTLS or implicit TLS for the public signup profile')
-    if not values['port'].isdigit() or not 1 <= int(values['port']) <= 65535:
-        raise ValueError('Invalid SMTP port')
-    if not values['host'] or '@' not in values['from'] or values['auth'] not in {'true', 'false'}:
-        raise ValueError('Invalid SMTP host/from/auth')
-    if values['auth'] == 'true' and (not values.get('user') or not values.get('password')
-                                   or values['password'] == 'REPLACE_IN_A_PRIVATE_COPY'):
-        raise ValueError('Authenticated SMTP needs private credentials')
-    return values
-
-
 def render(profile, output):
     if not REQUIRED <= set(profile) <= REQUIRED | OPTIONAL or profile['schema_version'] != 2:
         raise ValueError('Expected a schema_version 2 Docker profile')
@@ -263,9 +243,6 @@ def render(profile, output):
     gid = secret_group(profile)
     if type(gid) is not int or not 1 <= gid < 2**31:
         raise ValueError('secret_gid must be a non-root supplementary group ID')
-    signup = profile.get('signup', False)
-    if type(signup) is not bool or (signup and not profile.get('smtp_file')):
-        raise ValueError('signup must be true or false; public registration needs smtp_file')
     monitoring = profile.get('monitoring', False)
     if type(monitoring) is not bool:
         raise ValueError('monitoring must be true or false')
@@ -307,9 +284,8 @@ def render(profile, output):
         substitutions.update(GRAPHMIND_GOOGLE_CLIENT_ID=google['clientId'],
                              GRAPHMIND_GOOGLE_CLIENT_SECRET=google['clientSecret'])
     realm = render_realm((ROOT / 'deploy/keycloak/graphmind-realm.template.json').read_text(encoding='utf-8'), substitutions)
-    realm['registrationAllowed'] = signup
-    if profile.get('smtp_file'):
-        realm['smtpServer'] = smtp_settings(profile['smtp_file'])
+    # The developer's app signs up its own users; an administrator makes GraphMind accounts.
+    realm['registrationAllowed'] = False
     if google:
         next(provider for provider in realm['identityProviders'] if provider['alias'] == 'google')['enabled'] = True
     settings = tomllib.loads((ROOT / 'config/graphmind.example.toml').read_text(encoding='utf-8-sig'))['graphmind']
@@ -324,7 +300,7 @@ def render(profile, output):
         neo4j_uri='bolt://127.0.0.1:7687', public_base_url=values['GRAPHMIND_PUBLIC_BASE_URL'],
         identity_issuer_url=values['GRAPHMIND_IDENTITY_ISSUER_URL'],
         identity_mcp_audience=values['GRAPHMIND_IDENTITY_MCP_AUDIENCE'],
-        browser_cookie_secure=profile['mode'] == 'public', signup_enabled=signup)
+        browser_cookie_secure=profile['mode'] == 'public')
     settings.update(models)
     toml = '[graphmind]\n' + ''.join(key + ' = ' + json.dumps(value) + '\n' for key, value in settings.items())
     reader_env = {key: value for key, value in values.items() if key != 'GRAPHMIND_IDENTITY_ADMIN_CLIENT_SECRET'}

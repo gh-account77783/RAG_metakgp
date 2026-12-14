@@ -48,7 +48,7 @@ BUILD_FILES += (
     "tools/docker_configuration.py", "tools/identity_configuration.py", "tools/bundle_installer.py",
     "deploy/docker/Dockerfile", "deploy/docker/compose.yaml", "deploy/docker/Caddyfile",
     "deploy/docker/runtime.py", "deploy/docker/bootstrap_identity.py", "deploy/docker/healthcheck.py",
-    "deploy/docker/keycloak-start.sh", "deploy/docker/profile.example.json", "deploy/docker/smtp.example.json",
+    "deploy/docker/keycloak-start.sh", "deploy/docker/profile.example.json", "deploy/docker/identity-policy.json",
     "deploy/docker/README.md", "deploy/docker/Dockerfile.dockerignore", "deploy/docker/requirements-hosted.txt", "deploy/docker/requirements-local.txt", "deploy/docker/.gitignore", "deploy/docker/.gitattributes",
     "deploy/docker/compose.monitoring.yaml", "deploy/docker/monitoring/prometheus.yml", "deploy/docker/monitoring/datasource.yml", "deploy/docker/monitoring/dashboards.yml", "deploy/docker/monitoring/graphmind.json",
 )

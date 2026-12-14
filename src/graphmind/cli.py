@@ -130,7 +130,8 @@ def _parser() -> argparse.ArgumentParser:
         "accounts", help="Host-only Keycloak account administration"
     )
     accounts_parser.add_argument(
-        "action", choices=("list", "create", "make-admin", "make-reader", "disable", "enable", "delete", "restore")
+        "action", choices=("list", "create", "reset-password", "make-admin", "make-reader", "disable", "enable",
+                   "delete", "restore")
     )
     accounts_parser.add_argument("reference", nargs="?", help="Account UUID or exact email")
     accounts_parser.add_argument("--admin", action="store_true", help="With create: make the person an administrator")
@@ -278,6 +279,8 @@ def main(argv: list[str] | None = None) -> None:
                 if args.action == "create":
                     output = asyncio.run(client.create_account(args.reference,
                                                                role="admin" if args.admin else "reader"))
+                elif args.action == "reset-password":
+                    output = asyncio.run(client.reset_password(args.reference))
                 elif args.action in {"make-admin", "make-reader"}:
                     output = asyncio.run(client.set_role(args.reference, args.action.removeprefix("make-")))
                 else:

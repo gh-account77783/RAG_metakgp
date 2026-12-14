@@ -81,7 +81,7 @@ class GraphMindTokenVerifier(TokenVerifier):
         )
 
 
-_ROUTES = {"/", "/login", "/signup", "/auth/callback", "/auth/refresh", "/logout",
+_ROUTES = {"/", "/login", "/auth/callback", "/auth/refresh", "/logout",
            "/api/ask", "/api/search", "/api/catalog", "/api/documents", "/api/documents/delete", "/api/upload",
            "/api/admin",
            "/health/live", "/health/ready", "/mcp",
@@ -187,12 +187,11 @@ def _clear_auth_cookies(response: Response, settings: Settings) -> None:
 
 
 def _login_page(settings: Settings) -> str:
-    signup = ' <a class="button secondary" href="/signup">Create account</a>' if settings.signup_enabled else ""
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>GraphMind</title>
 <link rel="stylesheet" href="{CSS_URL}"></head><body><main>
 <h1>GraphMind</h1><p>Sign in to search and ask questions over this installation's documents.</p>
-<p><a class="button" href="/login">Sign in</a>{signup}</p>
+<p><a class="button" href="/login">Sign in</a></p>
 </main></body></html>"""
 
 
@@ -590,7 +589,7 @@ def create_product_server(
             raise ResourceNotFoundError("document_not_found") from exc
         return json.dumps(result, ensure_ascii=False)
 
-    async def begin_login(request: Request, *, signup: bool) -> Response:
+    async def begin_login(request: Request) -> Response:
         flow = new_browser_flow(request.query_params.get("return_to", "/"))
         redirect_uri = settings.public_base_url.rstrip("/") + "/auth/callback"
         try:
@@ -599,7 +598,6 @@ def create_product_server(
                 state=flow["state"],
                 nonce=flow["nonce"],
                 code_challenge=flow["challenge"],
-                signup=signup,
             )
         except IdentityError:
             return _error(503, "identity_unavailable", "Sign-in is temporarily unavailable")
@@ -614,12 +612,7 @@ def create_product_server(
 
     @server.custom_route("/login", methods=["GET"])
     async def login(request: Request) -> Response:
-        return await begin_login(request, signup=False)
-
-    @server.custom_route("/signup", methods=["GET"])
-    async def signup(request: Request) -> Response:
-        # The identity server refuses registration as well; this only avoids a dead link.
-        return await begin_login(request, signup=settings.signup_enabled)
+        return await begin_login(request)
 
     @server.custom_route("/auth/callback", methods=["GET"])
     async def callback(request: Request) -> Response:

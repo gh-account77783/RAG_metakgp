@@ -263,7 +263,7 @@ class Settings:
     identity_admin_client_secret: str = field(default="", repr=False)
     identity_required_scope: str = "graphmind:read"
     identity_write_scope: str = "graphmind:write"
-    signup_enabled: bool = False  # Public self-registration; administrators create accounts.
+    signup_enabled: bool = False  # Kept so older settings still load; public sign-up was removed.
     identity_mcp_audience: str = "http://127.0.0.1:8000/mcp"
     identity_flow_signing_key: str = field(default="", repr=False)
     identity_http_timeout_seconds: int = 10
@@ -424,6 +424,8 @@ class Settings:
     ) -> None:
         if self.retrieval_profile not in {"legacy", "hybrid"}:
             raise ConfigurationError("retrieval_profile must be legacy or hybrid")
+        if self.signup_enabled:
+            raise ConfigurationError("Public sign-up was removed; an administrator creates accounts")
         if self.chroma_mode not in {"embedded", "http"}:
             raise ConfigurationError("chroma_mode must be embedded or http")
         if self.chroma_host not in {"127.0.0.1", "localhost", "::1"} or not 1 <= self.chroma_port <= 65535:

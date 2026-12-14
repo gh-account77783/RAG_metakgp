@@ -42,8 +42,7 @@ class DockerConfigurationTests(unittest.TestCase):
         self.profile.update(bedrock_key_file=str(root / 'bedrock-key'),
             secret_gid=os.getgid() if hasattr(os, 'getgid') and os.getgid() else 1000)
         self.public = {**self.profile, 'mode': 'public', 'reader_host': 'rag.example.com',
-                       'identity_host': 'auth.example.com', 'acme_email': 'operator@example.com',
-                       'smtp_file': str(root / 'smtp.json')}
+                       'identity_host': 'auth.example.com', 'acme_email': 'operator@example.com'}
 
     def load(self, output):
         return Settings.load(config_path=output / 'reader.toml', dotenv_path=output / 'reader.env', environ={})
@@ -310,13 +309,22 @@ class DockerConfigurationTests(unittest.TestCase):
         client = next(client for client in realm['clients'] if client['clientId'] == 'graphmind-web')
         self.assertEqual(client['attributes']['pkce.code.challenge.method'], 'S256')
         self.assertEqual(client['redirectUris'], ['https://rag.example.com/auth/callback'])
-        self.assertEqual(realm['smtpServer']['starttls'], 'true')
         self.assertFalse(realm['identityProviders'][0]['enabled'])
-        # Public registration is an explicit choice and needs email.
-        self.assertTrue(json.loads(render({**self.public, 'signup': True}, self.root / 'new')['realm-import.json'])
-                        ['registrationAllowed'])
-        with self.assertRaises(ValueError):
-            render({**self.profile, 'signup': True}, self.root / 'new')
+        # A developer kit: the developer's app signs up its own users, and an administrator
+        # creates and resets GraphMind accounts. Nothing here sends email.
+        self.assertFalse(realm['resetPasswordAllowed'])
+        self.assertNotIn('smtpServer', realm)
+        self.assertFalse(self.load_rendered(files).signup_enabled)
+        for key, value in (('signup', True), ('signup', False), ('smtp_file', str(self.root / 'smtp.json'))):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                render({**self.public, key: value}, self.root / 'new')
+
+    def load_rendered(self, files):
+        output = self.root / 'rendered'
+        output.mkdir(exist_ok=True)
+        for name in ('reader.toml', 'reader.env'):
+            (output / name).write_bytes(files[name])
+        return self.load(output)
 
     def test_renderer_does_not_treat_private_values_as_json_source(self):
         result = render_realm('{"value":"${VALUE}"}', {'VALUE': 'quote" and \\ slash'})
@@ -335,7 +343,7 @@ class DockerConfigurationTests(unittest.TestCase):
         (self.root / 'empty').mkdir()
         for key, value in (('reader_host', 'rag.example.com/path'), ('identity_host', 'rag.example.com'),
                            ('acme_email', ''), ('secret_gid', 0), ('project_name', 'other'), ('answer_model', 'name\nmalformed'),
-                           ('mode', 'other'), ('models', 'other'), ('schema_version', 1), ('signup', 'yes'),
+                           ('mode', 'other'), ('models', 'other'), ('schema_version', 1),
                            ('bedrock_key_file', None), ('bedrock_key_file', str(self.root / 'bad-key')),
                            ('imports_dir', str(self.root)), ('unknown', 1)):
             profile = {**self.public, key: value}
@@ -346,14 +354,6 @@ class DockerConfigurationTests(unittest.TestCase):
             prepare({**self.profile, 'models': 'ollama', 'models_dir': str(self.root / 'empty')}, self.root / 'rejected')
         with self.assertRaises(ValueError):
             prepare(self.profile, self.root / '$PRIVATE')
-
-    def test_cleartext_smtp_is_rejected(self):
-        smtp = json.loads((self.root / 'smtp.json').read_text())
-        smtp['starttls'] = 'false'
-        (self.root / 'smtp.json').write_text(json.dumps(smtp))
-        with self.assertRaises(ValueError):
-            prepare(self.public, self.root / 'rejected')
-        self.assertFalse((self.root / 'rejected').exists())
 
     def test_google_is_enabled_only_from_explicit_private_configuration(self):
         path = self.root / 'google.json'
@@ -542,25 +542,24 @@ class DockerIdentityBootstrapTests(unittest.TestCase):
     def test_bootstrap_activates_canonical_policy_idempotently_and_preserves_existing_state(self):
         api = FakeIdentity()
         profile = json.loads((REPOSITORY / 'deploy/keycloak/graphmind-user-profile.json').read_text())
-        policy = json.loads((REPOSITORY / 'deploy/keycloak/graphmind-recovery.json').read_text())
+        policy = json.loads((DEPLOY / 'identity-policy.json').read_text())
         bootstrap = module('bootstrap_identity')
         for _ in range(2):
             result = bootstrap.activate(api, profile, policy)
             self.assertTrue(result['configured'])
-        self.assertEqual(len(api.flows), 1)
-        self.assertEqual(len(api.executions), 3)
+        # No password recovery by email; a changed password still ends every session.
+        self.assertEqual((api.flows, api.executions), ([], []))
+        self.assertIs(api.realm['resetPasswordAllowed'], False)
         self.assertEqual(api.realm['attributes']['retained'], 'value')
         self.assertEqual(api.realm['eventsListeners'], ['jboss-logging', 'graphmind-password-revocation'])
-        self.assertEqual(api.realm['emailTheme'], 'graphmind')
 
     def test_failed_profile_readback_does_not_activate_recovery_or_expose_reader(self):
         api = FakeIdentity()
         api.bad_profile = True
         profile = json.loads((REPOSITORY / 'deploy/keycloak/graphmind-user-profile.json').read_text())
-        policy = json.loads((REPOSITORY / 'deploy/keycloak/graphmind-recovery.json').read_text())
+        policy = json.loads((DEPLOY / 'identity-policy.json').read_text())
         with self.assertRaises(ValueError): module('bootstrap_identity').activate(api, profile, policy)
-        self.assertFalse(api.flows)
-        self.assertNotIn('resetPasswordAllowed', api.realm)
+        self.assertNotIn('graphmind-password-revocation', api.realm.get('eventsListeners') or [])
 
     def test_bootstrap_transport_refuses_redirects_and_other_realms(self):
         bootstrap = module('bootstrap_identity')

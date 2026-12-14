@@ -202,7 +202,8 @@ class BrowserAndMCPContractTests(unittest.TestCase):
         with TestClient(self.app, base_url=self.settings.public_base_url) as client:
             landing = client.get("/")
             self.assertEqual(landing.status_code, 200)
-            self.assertNotIn("Create account", landing.text)  # Self-signup is off by default.
+            self.assertNotIn("Create account", landing.text)  # Accounts are made by an administrator.
+            self.assertEqual(client.get("/signup", follow_redirects=False).status_code, 404)
             self.assertNotIn("reader+", landing.text)
 
             login = client.get("/login", follow_redirects=False)

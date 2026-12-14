@@ -93,15 +93,28 @@ class AccountFoundationTests(unittest.IsolatedAsyncioTestCase):
                     await admin.set_state("reader@example.test", "disable")
             self.assertEqual(transport.calls, [])
 
-    async def test_signup_uses_supported_registration_prompt(self):
+    async def test_reset_password_gives_a_one_time_password_and_ends_sign_ins(self):
         with tempfile.TemporaryDirectory() as temporary:
-            authority = KeycloakAuthority(identity_settings(Path(temporary)), transport=FakeTransport())
-            url = await authority.authorization_url(redirect_uri="https://rag.example.test/auth/callback",
-                                                    state="state", nonce="nonce", code_challenge="challenge",
-                                                    signup=True)
-            query = parse_qs(urlparse(url).query)
-            self.assertEqual(query["prompt"], ["create"])
-            self.assertNotIn("kc_action", query)
+            transport = FakeAdminTransport()
+            admin = KeycloakAdminClient(identity_settings(Path(temporary)), transport=transport)
+            result = await admin.reset_password("Reader@Example.Test")
+            self.assertEqual((result["id"], result["email"]), ("account-1", "reader@example.test"))
+            self.assertGreaterEqual(len(result["one_time_password"]), 20)
+            reset = [call for call in transport.calls if call[1].endswith("/users/account-1/reset-password")]
+            self.assertEqual(reset[0][0], "PUT")
+            self.assertEqual(reset[0][2]["payload"], {"type": "password", "value": result["one_time_password"],
+                                                      "temporary": True})
+            self.assertTrue(any(method == "POST" and url.endswith("/users/account-1/logout")
+                                for method, url, _ in transport.calls))
+            transport.user["email"] = ""
+            with self.assertRaises(AccountStateError):  # Programs have secrets, not passwords.
+                await admin.reset_password("account-1")
+
+    def test_public_sign_up_cannot_be_turned_on(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            settings = replace(identity_settings(Path(temporary)), signup_enabled=True)
+            with self.assertRaisesRegex(Exception, "sign-up"):
+                settings.validate(require_identity_secrets=True)
 
     def test_profile_is_minimal_and_security_fields_are_admin_only(self):
         root = REPOSITORY

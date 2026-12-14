@@ -144,8 +144,7 @@ class FakeAuthority:
         return True
 
     async def authorization_url(self, **kwargs):
-        query = {key: value for key, value in kwargs.items() if key != "signup"}
-        query["signup"] = str(kwargs["signup"]).lower()
+        query = dict(kwargs)
         query["code_challenge_method"] = "S256"
         from urllib.parse import urlencode
 

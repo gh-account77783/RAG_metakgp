@@ -228,8 +228,8 @@ services:
     configs:
       - source: user_profile
         target: /etc/graphmind/user-profile.json
-      - source: recovery_policy
-        target: /etc/graphmind/recovery.json
+      - source: identity_policy
+        target: /etc/graphmind/identity-policy.json
     secrets: [keycloak_bootstrap_password]
     volumes: ["app_data:/var/lib/graphmind"]
     depends_on:
@@ -296,7 +296,7 @@ services:
 configs:
   reader_settings: {file: "${GRAPHMIND_CONFIG_DIR:?}/reader.toml"}
   user_profile: {file: ../keycloak/graphmind-user-profile.json}
-  recovery_policy: {file: ../keycloak/graphmind-recovery.json}
+  identity_policy: {file: identity-policy.json}
 
 secrets:
   reader_env: {file: "${GRAPHMIND_CONFIG_DIR:?}/reader.env"}

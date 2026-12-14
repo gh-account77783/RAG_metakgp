@@ -8,6 +8,12 @@ Bounded native identity-component feasibility passes on Windows 11 and Server
 2025. Full native application services/reboot, factual quality, exhaustive
 security and release acceptance remain separate and unqualified.
 
+Since December 2026 GraphMind is a kit that developers run beside their own app: nobody signs up
+on their own and no email is sent. The developer's app signs up its users and calls GraphMind with
+app credentials; an administrator creates GraphMind accounts and resets their passwords
+(`graphmind accounts create` and `graphmind accounts reset-password`). A changed password still
+ends every session. The mail and sign-up history above is kept as a record.
+
 ## Identity ownership
 
 Keycloak 26.7.5 owns email, password hashes, email verification, Google identity
@@ -48,7 +54,7 @@ waiting state and service errors are never labelled successful abstention.
 | Route | Owner | Authentication and behavior |
 | --- | --- | --- |
 | `GET /` | GraphMind | Shows sign-in, escaped chat, or a protected POST-based renewal page. |
-| `GET /login`, `GET /signup` | GraphMind → Keycloak | Begins code+PKCE; signup asks Keycloak to register. |
+| `GET /login` | GraphMind → Keycloak | Begins code+PKCE. |
 | `GET /auth/callback` | GraphMind | Checks signed state and ID-token nonce, exchanges the code, and sets cookies. |
 | `POST /auth/refresh`, `POST /logout` | GraphMind → Keycloak | Requires Origin+CSRF; rotates or revokes credentials. |
 | `POST /api/search`, `POST /api/ask` | GraphMind | Requires a current verified active account. |
@@ -160,7 +166,7 @@ is not a transactional snapshot: avoid concurrent account creation/deletion or
 retry if the authority reports duplicates.
 
 The realm also requires the supplied `graphmind-user-profile.json`, applied and
-read back by the bootstrap operator before public signup. Security attributes
+read back by the bootstrap operator. Security attributes
 are managed and administrator-only; registration does not require first/last
 name. Supported host account mutations share a non-blocking OS lock, preserve
 deletion across later disable operations, and verify persisted state after

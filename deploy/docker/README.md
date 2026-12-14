@@ -98,14 +98,16 @@ package is checked against a recorded hash.
 
 Optional profile fields: `project_name`, `secret_gid`, `models_dir`, `imports_dir`, `answer_model`,
 `embedding_model`, `reranker_model`, `bedrock_region`, `google_file`,
-`smtp_file`, `monitoring`, `facts`, `gpu`, and `signup`. Public registration is off unless `signup` is true,
-which also needs `smtp_file`.
+`monitoring`, `facts` and `gpu`. Nobody can sign up on their own, and GraphMind sends no email:
+your app signs up its own users and calls GraphMind with its app credentials, and an
+administrator creates and resets GraphMind accounts (below).
 
 ## Apps and people
 
 ```sh
 gm admin apps create invoices > invoices.json          # its sign-in details, shown once
 gm admin accounts create me@example.com --admin        # prints a one-time password
+gm admin accounts reset-password me@example.com        # a new one-time password; signs them out
 gm admin apps disable invoices                         # ends its access at once
 ```
 

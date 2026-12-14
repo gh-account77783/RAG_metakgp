@@ -69,7 +69,6 @@ class IdentityAuthority(Protocol):
         state: str,
         nonce: str,
         code_challenge: str,
-        signup: bool,
     ) -> str: ...
 
     async def exchange_code(
@@ -367,7 +366,6 @@ class KeycloakAuthority:
         state: str,
         nonce: str,
         code_challenge: str,
-        signup: bool,
     ) -> str:
         metadata = await self.metadata()
         query = {
@@ -380,8 +378,6 @@ class KeycloakAuthority:
             "code_challenge": code_challenge,
             "code_challenge_method": "S256",
         }
-        if signup:
-            query["prompt"] = "create"
         return f"{metadata['authorization_endpoint']}?{urllib.parse.urlencode(query)}"
 
     @staticmethod
@@ -665,6 +661,19 @@ class KeycloakAdminClient:
                     or self._attributes(user).get("graphmind_status") != ["active"]):
                 raise AccountStateError("Identity service did not persist the new account")
         return {"id": str(user["id"]), "email": address, "role": role, "one_time_password": password}
+
+    async def reset_password(self, reference: str) -> dict[str, Any]:
+        """Give a person a new one-time password and end their sign-ins. Nothing is emailed."""
+        with self._exclusive():
+            user = await self._resolve(reference)
+            if not user.get("email"):
+                raise AccountStateError("Only a person's account has a password")
+            quoted_id = urllib.parse.quote(str(user["id"]), safe="")
+            password = secrets.token_urlsafe(18)
+            await self._request("PUT", f"/users/{quoted_id}/reset-password", allow_empty=True,
+                                payload={"type": "password", "value": password, "temporary": True})
+            await self._request("POST", f"/users/{quoted_id}/logout", allow_empty=True)
+        return {"id": str(user["id"]), "email": str(user["email"]).casefold(), "one_time_password": password}
 
     async def set_role(self, reference: str, role: str) -> dict[str, Any]:
         if role not in {"reader", "admin"}:

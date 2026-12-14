@@ -1,0 +1,4 @@
+{
+  "realmSettings": {"resetPasswordAllowed": false},
+  "eventListener": "graphmind-password-revocation"
+}
