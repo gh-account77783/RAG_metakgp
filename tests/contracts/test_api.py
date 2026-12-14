@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 from graphmind.api import _STATUS
 from graphmind.errors import IdentityUnavailableError, OcrRequiredError
 from graphmind.product_server import ACCESS_COOKIE, create_product_server
+from graphmind.reader import ReaderService
 from tests.contracts.test_app_isolation import CALLERS, QUESTION, READ, IsolationCase, principal
 from tests.support.identity import FakeAuthority
 
@@ -222,6 +223,16 @@ class ApiIsolationTests(ApiCase):
                 self.assert_error(make(collection), 404, "collection_not_found")
         self.assertEqual([item["collection_id"] for item in self.call("GET", "/collections").json()["collections"]],
                          ["collection-red"])
+
+    def test_a_question_can_leave_the_graph_out(self):
+        with patch.object(ReaderService, "ask", autospec=True, side_effect=ReaderService.ask) as asked:
+            reply = self.call("POST", "/answer", json={"question": QUESTION, "use_graph": False})
+            self.assertEqual(reply.status_code, 200, reply.text)
+            self.assertIs(asked.call_args.kwargs["use_graph"], False)
+            self.call("POST", "/answer", json={"question": QUESTION})
+            self.assertIs(asked.call_args.kwargs["use_graph"], True)
+        self.assert_error(self.call("POST", "/answer", json={"question": QUESTION, "use_graph": "maybe"}),
+                          422, "invalid_request")
 
     def test_an_app_can_narrow_a_question_to_one_of_its_collections(self):
         made = self.call("POST", "/collections", json={"name": "Other manuals"})

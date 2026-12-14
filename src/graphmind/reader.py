@@ -37,25 +37,27 @@ class ReaderService:
             raise DocumentNotFoundError("Document is unavailable")
         return document, version
 
-    def _context(self, engine_id: str, document_ids, access: Access) -> QueryContext:
-        context = QueryContext(engine_id, document_ids, access.readable)
+    def _context(self, engine_id: str, document_ids, access: Access, use_graph: bool = True) -> QueryContext:
+        context = QueryContext(engine_id, document_ids, access.readable, use_graph)
         for identifier in context.document_ids:
             self._readable(identifier, None, access)
         return context
 
     def search_documents(self, query: str, *, access: Access, limit: int = 8,
                          cancel_event: threading.Event | None = None,
-                         engine_id: str = "graphmind", document_ids: tuple[str, ...] = ()) -> dict[str, Any]:
+                         engine_id: str = "graphmind", document_ids: tuple[str, ...] = (),
+                         use_graph: bool = True) -> dict[str, Any]:
         if limit not in range(1, 21):
             raise ValueError("limit must be between 1 and 20")
         evidence = self.application.answers.search(
-            query, cancel_event=cancel_event, context=self._context(engine_id, document_ids, access))[:limit]
+            query, cancel_event=cancel_event,
+            context=self._context(engine_id, document_ids, access, use_graph))[:limit]
         return {"query": query, "results": [self._evidence(item) for item in evidence]}
 
     def ask(self, question: str, *, access: Access, cancel_event: threading.Event | None = None,
             engine_id: str = "graphmind", document_ids: tuple[str, ...] = (),
-            remove_unsupported: bool = False) -> dict[str, Any]:
-        context = self._context(engine_id, document_ids, access)
+            remove_unsupported: bool = False, use_graph: bool = True) -> dict[str, Any]:
+        context = self._context(engine_id, document_ids, access, use_graph)
         started = time.perf_counter()
         key = self._cache_key(question, context, remove_unsupported) if self.cache is not None else ""
         if key and (remembered := self._remembered(key, access)) is not None:
@@ -89,7 +91,7 @@ class ReaderService:
         scope = context.collection_ids
         indexes = self.application.indexes.current(context.engine_id, collection_ids=scope)
         parts = [question.strip(), context.engine_id, sorted(context.document_ids),
-                 None if scope is None else sorted(scope), remove_unsupported, self._configuration,
+                 None if scope is None else sorted(scope), remove_unsupported, context.use_graph, self._configuration,
                  [[item.source_version_id, item.index_id] for item in indexes]]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 

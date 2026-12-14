@@ -61,6 +61,7 @@ label+.documents{margin-top:2rem}
 .cite:hover:not(:disabled){background:#cbe6e2}
 .check{border-left:3px solid var(--brand);background:var(--brand-soft);color:var(--brand-dark);border-radius:0 8px 8px 0;padding:.5rem .9rem;font-size:.88rem}
 .check.warning{border-color:var(--warn-line);background:var(--warn-soft);color:var(--warn)}
+.option{display:flex;gap:.4rem;align-items:center;margin:.5rem 0 0;font-size:.9rem}
 .citations{padding-left:1.4rem;margin-bottom:0}
 .citations li{padding:.4rem 0}
 .citations p{font-size:.85rem;white-space:pre-wrap;max-height:120px;overflow:auto;color:var(--soft);margin:.2rem 0 0}

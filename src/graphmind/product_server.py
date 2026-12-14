@@ -83,7 +83,7 @@ class GraphMindTokenVerifier(TokenVerifier):
 
 _ROUTES = {"/", "/login", "/auth/callback", "/auth/refresh", "/logout",
            "/api/ask", "/api/search", "/api/catalog", "/api/documents", "/api/documents/delete", "/api/upload",
-           "/api/admin",
+           "/api/admin", "/api/admin/facts",
            "/health/live", "/health/ready", "/mcp",
            "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
            "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/openapi.json"}
@@ -537,12 +537,13 @@ def create_product_server(
 
     @server.tool(name="search_documents", structured_output=True)
     async def search_documents(query: str, limit: int = 8, engine_id: str = "graphmind",
-                               document_ids: list[str] | None = None) -> dict[str, Any]:
+                               document_ids: list[str] | None = None, use_graph: bool = True) -> dict[str, Any]:
         """Search active documents and return evidence for client-side synthesis."""
         token, principal = await mcp_token()
         try:
             return await checked_result(token, principal, reader.search_documents, query, limit=limit,
-                                        engine_id=engine_id, document_ids=document_ids or ())
+                                        engine_id=engine_id, document_ids=document_ids or (),
+                                        use_graph=use_graph is not False)
         except (GraphMindError, ValueError) as exc:
             raise ToolError(getattr(exc, "code", "invalid_request")) from exc
 
@@ -567,12 +568,12 @@ def create_product_server(
 
     @server.tool(name="ask", structured_output=True)
     async def ask(question: str, engine_id: str = "graphmind",
-                  document_ids: list[str] | None = None) -> dict[str, Any]:
+                  document_ids: list[str] | None = None, use_graph: bool = True) -> dict[str, Any]:
         """Ask the configured server model for a grounded answer with citations."""
         token, principal = await mcp_token()
         try:
             return await checked_result(token, principal, reader.ask, question, engine_id=engine_id,
-                                        document_ids=document_ids or ())
+                                        document_ids=document_ids or (), use_graph=use_graph is not False)
         except (GraphMindError, ValueError) as exc:
             raise ToolError(getattr(exc, "code", "invalid_request")) from exc
 
@@ -740,7 +741,8 @@ def create_product_server(
                 raise ValueError("Invalid search request")
             return await reader_work(reader.search_documents, query, limit=limit, request=request, access=allowed,
                                      engine_id=payload.get("engine_id", "graphmind"),
-                                     document_ids=payload.get("document_ids", ()))
+                                     document_ids=payload.get("document_ids", ()),
+                                     use_graph=payload.get("use_graph", True) is not False)
 
         return await browser_operation(request, run)
 
@@ -758,7 +760,8 @@ def create_product_server(
                 raise ValueError("Invalid question")
             return await reader_work(reader.ask, question, request=request, access=allowed,
                                      engine_id=payload.get("engine_id", "graphmind"),
-                                     document_ids=payload.get("document_ids", ()))
+                                     document_ids=payload.get("document_ids", ()),
+                                     use_graph=payload.get("use_graph", True) is not False)
 
         return await browser_operation(request, run)
 
@@ -775,6 +778,19 @@ def create_product_server(
             if allowed.readable is not None:
                 raise AuthorizationDeniedError("Only an administrator can see this")
             return await reader_work(lambda: overview(application, library.documents(allowed)))
+        return await browser_operation(request, run)
+
+    @server.custom_route("/api/admin/facts", methods=["POST"])
+    async def browser_reading_facts(request: Request) -> Response:
+        async def run(payload, allowed):
+            if allowed.readable is not None:
+                raise AuthorizationDeniedError("Only an administrator can change this")
+            if not isinstance(payload.get("on"), bool):
+                raise ValueError("Invalid choice")
+            await reader_work(application.metadata.set_reading_facts, payload["on"])
+            if payload["on"] and application.facts is not None and application.facts.model is not None:
+                await reader_work(application.facts.request_missing)  # Files uploaded while it was off.
+            return {"on": payload["on"]}
         return await browser_operation(request, run)
 
     @server.custom_route("/api/upload", methods=["POST"])

@@ -148,6 +148,7 @@ class Question(Model):
     document_ids: list[str] = Field([], max_length=16, description="Search only these documents.")
     unsupported: Literal["label", "remove"] = Field(
         "label", description="Keep unsupported sentences with a label, or remove them.")
+    use_graph: bool = Field(True, strict=True, description="Also search through connected facts, if any were read.")
 
 
 class Sentence(Model):
@@ -384,7 +385,8 @@ def create_api(settings: Settings, library: DocumentLibrary, reader: ReaderServi
                 raise CollectionNotFoundError("Collection is unavailable")
             access = Access(wanted)
         result = await run(reader.ask, body.question, request=request, access=access,
-                           document_ids=tuple(body.document_ids), remove_unsupported=body.unsupported == "remove")
+                           document_ids=tuple(body.document_ids), remove_unsupported=body.unsupported == "remove",
+                           use_graph=body.use_graph)
         reader.validate_result(result, access=access)
         return result
 

@@ -16,6 +16,7 @@ function AskPage({active, signedOut, onSignedOut}: {active: boolean; signedOut: 
   const [engineId, setEngineId] = React.useState<EngineId>("graphmind");
   const [selected, setSelected] = React.useState<string[]>([]);
   const [question, setQuestion] = React.useState("");
+  const [useGraph, setUseGraph] = React.useState(true);
   const [answer, setAnswer] = React.useState<Answer | null>(null);
   const [status, setStatus] = React.useState("Loading documents…");
   const [busy, setBusy] = React.useState(false);
@@ -79,7 +80,7 @@ function AskPage({active, signedOut, onSignedOut}: {active: boolean; signedOut: 
     work.current.controller = controller;
     setBusy(true); setStatus("Finding evidence and preparing an answer…");
     try {
-      const result = await api.post<Answer>("/api/ask", {question, engine_id: engineId, document_ids: selected}, controller.signal);
+      const result = await api.post<Answer>("/api/ask", {question, engine_id: engineId, document_ids: selected, use_graph: useGraph}, controller.signal);
       if (id !== work.current.id || controller.signal.aborted) return;
       if (!["answer", "insufficient_evidence"].includes(result.outcome) || !Array.isArray(result.citations))
         throw new Error("Invalid answer response");
@@ -144,6 +145,8 @@ function AskPage({active, signedOut, onSignedOut}: {active: boolean; signedOut: 
         disabled={signedOut} readOnly={busy} onChange={event => setQuestion(event.target.value)}
         onKeyDown={event => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) void ask(event); }}
         placeholder="What would you like to know?" />
+      {engineId === "graphmind" && <label className="option"><input type="checkbox" checked={useGraph}
+        disabled={busy} onChange={event => setUseGraph(event.target.checked)} /> Also follow connected facts</label>}
       <div className="actions"><button type="submit" disabled={!canAsk || busy || !question.trim()}>Ask</button>
         {busy && <button type="button" className="secondary" onClick={() => { cancel(); setStatus("Cancelled"); }}>Cancel</button>}
         <button type="button" className="secondary" onClick={() => { reset(); setQuestion(""); setStatus("Ready"); }}>Clear</button></div>

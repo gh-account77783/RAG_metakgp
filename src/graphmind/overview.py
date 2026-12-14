@@ -116,7 +116,8 @@ def overview(app: Any, documents: list[dict[str, Any]]) -> dict[str, Any]:
     states = [item["status"] for item in documents]
     facts = None
     if app.facts is not None:
-        facts = {"on": app.facts.model is not None, **app.facts.progress()}
+        configured = app.facts.model is not None
+        facts = {"on": configured and app.metadata.reading_facts(), "configured": configured, **app.facts.progress()}
     return {
         "services": [{"name": name, "works": available} for name, available in works.items()],
         "models": models_in_use(app.settings),

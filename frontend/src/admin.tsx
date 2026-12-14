@@ -30,6 +30,13 @@ export function AdminPage({api, message, onError}: {
   const [problem, setProblem] = React.useState("");
   const [round, setRound] = React.useState(0);
   const [busy, setBusy] = React.useState(false);
+  const [switching, setSwitching] = React.useState(false);
+  async function reading(on: boolean) {
+    setSwitching(true);
+    try { await api.post("/api/admin/facts", {on}); setRound(value => value + 1); }
+    catch (error) { onError(error); setProblem(message(error)); }
+    finally { setSwitching(false); }
+  }
   React.useEffect(() => {
     const controller = new AbortController();
     setBusy(true);
@@ -58,6 +65,10 @@ export function AdminPage({api, message, onError}: {
         {facts && <p>{facts.on || facts.facts ? <>{facts.facts} connected facts from {facts.done} passages
           {facts.pending ? `, ${facts.pending} passages waiting` : ""}{facts.failed ? `, ${facts.failed} failed` : ""}
           {facts.on ? "" : "; reading new ones is off"}</> : "Connected facts are off"}</p>}
+        {facts?.configured && <p><button type="button" className="secondary small" disabled={switching || busy}
+          onClick={() => void reading(!facts.on)}>{facts.on ? "Stop reading new files" : "Read new files"}</button>
+          <span className="hint"> {facts.on ? "New uploads are read into the graph."
+            : "Turning it on also reads the files uploaded meanwhile."}</span></p>}
         {!!found.failures.length && <Table head={["Failed file", "Why"]}
           rows={found.failures.map(item => [item.name, reason(item.error_code)])} />}</section>
       <section className="collection"><h2>People and apps</h2>

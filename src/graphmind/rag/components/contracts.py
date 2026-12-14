@@ -186,6 +186,7 @@ class QueryContext:
     document_ids: tuple[str, ...] = ()
     # Collections the caller may read; None is the host operator only.
     collection_ids: frozenset[str] | None = None
+    use_graph: bool = True  # False searches exactly as if no facts had been read.
     cancel_event: Any = field(default=None, repr=False, compare=False)
 
     def __post_init__(self) -> None:

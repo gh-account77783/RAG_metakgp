@@ -134,10 +134,13 @@ class GraphMind:
     # Asking -----------------------------------------------------------------
 
     def ask(self, question: str, *, collections: Iterable[str] | None = None, documents: Iterable[str] = (),
-            remove_unsupported: bool = False) -> Answer:
-        """Answer from your documents, optionally only from some of them (by id)."""
+            remove_unsupported: bool = False, use_graph: bool = True) -> Answer:
+        """Answer from your documents, optionally only from some of them (by id).
+
+        ``use_graph=False`` leaves out passages found through connected facts.
+        """
         body: dict[str, Any] = {"question": question, "document_ids": list(documents),
-                                "unsupported": "remove" if remove_unsupported else "label"}
+                                "unsupported": "remove" if remove_unsupported else "label", "use_graph": use_graph}
         if collections is not None:
             body["collection_ids"] = list(collections)
         raw = self._call("POST", "/answer", json=body)

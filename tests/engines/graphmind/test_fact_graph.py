@@ -11,7 +11,7 @@ from graphmind.errors import ConfigurationError, EmbeddingUnavailableError, Prov
 from graphmind.http_client import HttpStatusError
 from graphmind.locking import exclusive_file_lock
 from graphmind.providers import ExtractiveProvider, GroundedProvider
-from graphmind.rag.components.contracts import Chunk, SearchHit
+from graphmind.rag.components.contracts import Chunk, QueryContext, SearchHit
 from graphmind.rag.graphmind.connections import page_rank
 from graphmind.rag.graphmind.facts import ModelFacts, grounded, name_key
 from graphmind.reader import ReaderService
@@ -311,6 +311,19 @@ class SettingTests(FactCase):
                 make_settings(self.root, **{**self.KEY, **wrong})
         make_settings(self.root, **{**self.KEY, "facts_base_url": "http://127.0.0.1:11434/v1"})
 
+    def test_an_administrator_can_stop_new_files_being_read(self):
+        app = self.start()
+        self.assertTrue(app.metadata.reading_facts())
+        app.metadata.set_reading_facts(False)
+        self.upload(app, "people.txt", PEOPLE)
+        self.assertEqual([job.operation for job in self.drain(app)], ["import_document"])
+        self.assertEqual(self.model.calls, [])
+        # Switched on again, files uploaded meanwhile are read when asked.
+        app.metadata.set_reading_facts(True)
+        self.assertEqual(app.facts.request_missing(), 1)
+        self.drain(app)
+        self.assertEqual(len(self.rows(app, "SELECT * FROM facts")), 1)
+
     def test_switching_the_graph_off_stops_reading_too(self):
         app = self.start(graph_search=False)
         self.upload(app, "people.txt", PEOPLE)
@@ -410,6 +423,17 @@ class AnsweringTests(FactCase):
         app = self.example(graph_search=False)
         self.assertFalse([item for item in app.retrieval.retrieve(self.QUESTION) if item.document_id == self.teams])
         self.assertEqual(app.hybrid.reranker.questions[-1], self.QUESTION)
+
+    def test_one_question_can_leave_the_graph_out(self):
+        app = self.example()
+        for scope in (None, frozenset({"default"})):
+            with self.subTest(scope=scope):
+                left_out = app.answers.search(self.QUESTION, context=QueryContext(collection_ids=scope,
+                                                                                   use_graph=False))
+                self.assertFalse([item for item in left_out if item.document_id == self.teams])
+                self.assertEqual(app.hybrid.reranker.questions[-1], self.QUESTION)
+                used = app.answers.search(self.QUESTION, context=QueryContext(collection_ids=scope))
+                self.assertTrue([item for item in used if item.document_id == self.teams])
 
     def test_a_model_chooses_the_useful_facts_and_its_failure_costs_only_the_graph(self):
         class Chooser(ExtractiveProvider):

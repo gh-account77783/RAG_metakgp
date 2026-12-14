@@ -42,11 +42,14 @@ Files: PDF with text, Word, plain text, Markdown or CSV, up to 25 MB.
 ## Asking
 
 ```json
-{"question": "When does the contract end?", "collection_ids": ["..."], "document_ids": ["..."], "unsupported": "label"}
+{"question": "When does the contract end?", "collection_ids": ["..."], "document_ids": ["..."], "unsupported": "label",
+ "use_graph": true}
 ```
 
 Only `question` is required. `"unsupported": "remove"` drops sentences the
-sources do not support instead of labelling them. The reply:
+sources do not support instead of labelling them. `"use_graph": false` searches
+without connected facts, which is quicker and lets you compare the two on your
+own documents. The reply:
 
 ```json
 {

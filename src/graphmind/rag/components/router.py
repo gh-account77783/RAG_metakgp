@@ -15,7 +15,7 @@ class EngineRouter:
         if retriever is None:
             raise EngineUnavailableError("The selected engine is not configured")
         scope_free = not context.document_ids and context.collection_ids is None
-        if context.engine_id == "graphmind" and scope_free:
+        if context.engine_id == "graphmind" and scope_free and context.use_graph:
             return retriever.retrieve(query)
         scoped = getattr(retriever, "retrieve_scoped", None)
         if scoped is not None:

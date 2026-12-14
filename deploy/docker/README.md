@@ -151,6 +151,9 @@ at once; its facts follow in the background. They are deleted with their file.
 gm admin facts        # also read files uploaded earlier, and passages that failed
 ```
 
+An administrator can stop reading new uploads on the **Admin** page, or with
+`gm admin facts off` (`gm admin facts on` starts again and reads what was uploaded
+meanwhile). Each question can also leave the graph out: `use_graph` in the API.
 `graph_search = false` in `reader.toml`, then `gm restart reader worker`, turns
 all of it off.
 

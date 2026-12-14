@@ -57,7 +57,7 @@ export interface Overview {
   models: {use: string; model: string; where: string}[];
   files: Record<LibraryDocument["status"], number>;
   failures: {name: string; error_code: string | null}[];
-  facts: {on: boolean; facts: number; pending: number; done: number; failed: number} | null;
+  facts: {on: boolean; configured: boolean; facts: number; pending: number; done: number; failed: number} | null;
   people: {
     as_of: string;
     accounts: {email: string; role: "admin" | "reader"; active: boolean}[];

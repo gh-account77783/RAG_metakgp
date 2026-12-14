@@ -31,6 +31,27 @@ class AdminPageTests(LibraryCase):
         self.assertIsNone(found["people"])
         self.assertEqual(found["facts"]["on"], False)
 
+    def test_an_administrator_can_stop_and_restart_reading_new_files(self):
+        self.app.facts.model = object()  # A fact model is configured; it is not asked anything here.
+        self.assertTrue(self.admin().json()["facts"]["on"])
+        for token, status in (("web-reader", 403), ("red-token", 401)):
+            with self.subTest(token=token):
+                self.assertEqual(self.post("/api/admin/facts", token, json={"on": False}).status_code, status)
+        self.assertTrue(self.app.metadata.reading_facts())
+        self.assertEqual(self.post("/api/admin/facts", json={"on": "no"}).status_code, 400)
+        stopped = self.post("/api/admin/facts", json={"on": False})
+        self.assertEqual(stopped.status_code, 200, stopped.text)
+        self.assertFalse(self.app.metadata.reading_facts())
+        self.assertFalse(self.admin().json()["facts"]["on"])
+        self.assertEqual(self.post("/api/admin/facts", headers={"Origin": "https://evil.example.test"},
+                                   json={"on": True}).status_code, 403)
+        self.assertFalse(self.app.metadata.reading_facts())
+        with patch.object(cli, "_settings", return_value=self.settings), \
+                patch("sys.argv", ["graphmind", "facts", "on"]), patch("builtins.print") as printed:
+            cli.main()
+        self.assertEqual(json.loads(printed.call_args.args[0]), {"on": True})
+        self.assertTrue(self.app.metadata.reading_facts())
+
     def test_files_that_could_not_be_read_are_named(self):
         submission = self.app.ingestion.prepare_upload(b"Words", "bad.txt", collection_id="default")
         with patch.object(self.app.hybrid.vector, "upsert_version", side_effect=RuntimeError("broken store")):

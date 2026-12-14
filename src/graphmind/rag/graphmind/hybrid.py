@@ -253,10 +253,10 @@ class HybridGraphMind:
         if context.engine_id != "graphmind":
             raise EngineUnavailableError("This backend serves GraphMind only")
         return self.retrieve(query, document_ids=context.document_ids,
-                             collection_ids=context.collection_ids)
+                             collection_ids=context.collection_ids, use_graph=context.use_graph)
 
     def retrieve(self, query: str, *, document_ids: tuple[str, ...] = (),
-                 collection_ids: frozenset[str] | None = None) -> list[Evidence]:
+                 collection_ids: frozenset[str] | None = None, use_graph: bool = True) -> list[Evidence]:
         if not query.strip():
             return []
         if len(query) > self.max_question_chars:
@@ -281,7 +281,8 @@ class HybridGraphMind:
                 raise ManifestUnavailableError("GraphMind hybrid indexes have not been built")
             return []
         cache = {}
-        seeds = [item for item in self._pool(query, heads, cache, connected=True) if item["score"] >= self.min_relevance]
+        seeds = [item for item in self._pool(query, heads, cache, connected=use_graph)
+                 if item["score"] >= self.min_relevance]
         chosen = self._diverse(seeds, limit=self.seed_limit, key=self._passage_key)
         if not chosen:
             return []

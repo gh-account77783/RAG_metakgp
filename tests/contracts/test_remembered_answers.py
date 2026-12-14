@@ -57,7 +57,8 @@ class RememberedAnswerTests(RememberedCase):
     def test_anything_that_could_change_the_answer_counts_as_a_new_question(self):
         self.ask()
         for options in ({"question": QUESTION + " Please."}, {"question": QUESTION.upper()},
-                        {"document_ids": (self.documents["red"],)}, {"remove_unsupported": True}):
+                        {"document_ids": (self.documents["red"],)}, {"remove_unsupported": True},
+                        {"use_graph": False}):
             before = self.worked
             self.ask(**options)
             self.assertEqual(self.worked, before + 1, options)

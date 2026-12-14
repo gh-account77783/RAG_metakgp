@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import httpx
 
+from graphmind.reader import ReaderService
 from tests.contracts.test_api import ApiCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "clients" / "python"))
@@ -79,6 +80,12 @@ class UseTests(ClientCase):
         answer = self.rag.ask("When does the harbour gate open?", collections=[other.id])
         self.assertFalse(answer.found or answer.sources or answer.fully_supported)
         self.assertEqual(len(self.rag.documents(collection=trips.id)), 1)
+
+    def test_a_question_can_leave_the_graph_out(self):
+        self.rag.upload(b"The harbour gate opens at 06:30 every day.", "guide.txt")
+        with patch.object(ReaderService, "ask", autospec=True, side_effect=ReaderService.ask) as asked:
+            self.assertTrue(self.rag.ask("When does the harbour gate open?", use_graph=False).found)
+            self.assertIs(asked.call_args.kwargs["use_graph"], False)
 
     def test_a_file_that_cannot_be_processed_is_reported(self):
         for content, name, status in ((b"MZ", "program.exe", 415), (b"", "empty.txt", 422)):

@@ -112,7 +112,10 @@ def _parser() -> argparse.ArgumentParser:
     worker = subcommands.add_parser("worker", help="Run the existing durable queue until stopped")
     worker.add_argument("--poll-seconds", type=_poll_seconds, default=5.0)
     subcommands.add_parser("models", help="Ask each model in use one small question, to check that it works")
-    subcommands.add_parser("facts", help="Read facts in files uploaded before this was switched on, or that failed")
+    facts_parser = subcommands.add_parser(
+        "facts", help="Read facts in files uploaded before this was switched on, or that failed")
+    facts_parser.add_argument("reading", nargs="?", choices=("on", "off"),
+                              help="Start or stop reading new uploads into the graph")
     subcommands.add_parser("status", help="List documents and durable jobs")
     subcommands.add_parser(
         "embedding-status", help="Compare configured and active index embedding fingerprints"
@@ -411,6 +414,11 @@ def main(argv: list[str] | None = None) -> None:
                 print(json.dumps(found, indent=2, ensure_ascii=False))
                 if not all(item["works"] for item in found):
                     raise SystemExit(2)
+            elif args.command == "facts" and args.reading:
+                app.metadata.set_reading_facts(args.reading == "on")
+                if args.reading == "on" and app.facts is not None and app.facts.model is not None:
+                    app.facts.request_missing()  # Files uploaded while it was off.
+                print(json.dumps({"on": app.metadata.reading_facts()}, indent=2))
             elif args.command == "facts":
                 if app.facts is None or app.facts.model is None:
                     raise ConfigurationError("Reading facts is not configured")

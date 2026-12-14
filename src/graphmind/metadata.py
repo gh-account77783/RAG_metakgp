@@ -27,7 +27,7 @@ from .errors import (
 )
 
 
-CURRENT_SCHEMA_VERSION = 6
+CURRENT_SCHEMA_VERSION = 7
 
 
 def utc_now() -> str:
@@ -196,6 +196,14 @@ CREATE TABLE fact_passages (
 CREATE INDEX idx_fact_passages_version ON fact_passages(version_id, status);
 """
 
+# Choices an administrator makes while the service runs.
+_MIGRATION_7 = """
+CREATE TABLE options (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
 
 def _job_input(job: Job) -> str:
     try:
@@ -289,6 +297,9 @@ class MetadataStore:
                 if current < 6:
                     _execute_script(connection, _MIGRATION_6)
                     connection.execute("PRAGMA user_version = 6")
+                if current < 7:
+                    _execute_script(connection, _MIGRATION_7)
+                    connection.execute("PRAGMA user_version = 7")
                 connection.commit()
         except sqlite3.OperationalError as exc:
             if "locked" in str(exc).lower() or "busy" in str(exc).lower():
@@ -318,6 +329,17 @@ class MetadataStore:
             (value, utc_now()),
         )
         return value
+
+    def reading_facts(self) -> bool:
+        """Whether new uploads are read into the fact graph. On unless an administrator turned it off."""
+        with self.connection() as connection:
+            row = connection.execute("SELECT value FROM options WHERE name = 'reading_facts'").fetchone()
+        return row is None or row[0] == "on"
+
+    def set_reading_facts(self, on: bool) -> None:
+        with self.transaction() as connection:
+            connection.execute("INSERT INTO options(name, value) VALUES ('reading_facts', ?) "
+                               "ON CONFLICT(name) DO UPDATE SET value = excluded.value", ("on" if on else "off",))
 
     def register_collection(self, collection_id: str, owner: str, name: str) -> None:
         """Record a collection once; an existing id keeps its original owner."""
