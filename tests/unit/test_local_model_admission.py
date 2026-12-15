@@ -28,7 +28,7 @@ class LocalModelAdmissionTests(unittest.TestCase):
                     self.body = options["payload"]
                     if url.endswith("/api/embed"):
                         return {"embeddings": [[1.0] * 64]}
-                    return {"message": {"content": '{"fact_ids":["F1"]}'}}
+                    return {"message": {"content": '{"verdicts":[{"id":"C1","supported":true}]}'}}
             transport = Transport()
             provider = OllamaProvider("http://127.0.0.1:21434", "", "gemma4:e2b", mode="local",
                 max_retries=0, transport=transport, inference_lock=inference.lock_path)
@@ -38,7 +38,7 @@ class LocalModelAdmissionTests(unittest.TestCase):
             with exclusive_file_lock(inference.lock_path) as acquired:
                 self.assertTrue(acquired)
                 with self.assertRaises(QueryCapacityError):
-                    provider.choose_facts("Interval?", ["A fact"])
+                    provider.check([("A claim", ["A passage"])], "Interval?")
                 with self.assertRaises(QueryCapacityError):
                     embedding.embed("Original source text")
                 with patch("graphmind.rag.components.local_inference.subprocess.run") as worker:
@@ -49,7 +49,7 @@ class LocalModelAdmissionTests(unittest.TestCase):
             self.assertEqual(transport.post_calls, 0)
             self.assertEqual(len(embedding.embed("Original source text")), 64)
             self.assertEqual(transport.body["keep_alive"], "0")
-            provider.choose_facts("Interval?", ["A fact"])
+            provider.check([("A claim", ["A passage"])], "Interval?")
             self.assertEqual(transport.body["keep_alive"], "0")
             # Storing texts lets a question go first; a question's own search does not wait for itself.
             turns = []
@@ -60,7 +60,7 @@ class LocalModelAdmissionTests(unittest.TestCase):
             self.assertEqual(turns, [1])
             # A model in use is waited for, within limits.
             provider.inference_wait = embedding.inference_wait = 5.0
-            for request in (lambda: provider.choose_facts("Interval?", ["A fact"]),
+            for request in (lambda: provider.check([("A claim", ["A passage"])], "Interval?"),
                             lambda: embedding.embed("Original source text")):
                 held, calls = threading.Event(), transport.post_calls
 

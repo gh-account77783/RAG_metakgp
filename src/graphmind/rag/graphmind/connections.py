@@ -5,7 +5,7 @@ PageRank over the connections then scores the passages that state them.
 """
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import logging
 
@@ -15,7 +15,7 @@ from .facts import Fact, FactGraph
 
 log = logging.getLogger(__name__)
 
-FIRST_FACTS = 5  # Closest to the question, before a model chooses among them.
+FIRST_FACTS = 5  # Closest to the question. The reranker, not a model, drops what turns out not to help.
 HOPS = 2
 MOST_LINKS = 2000  # Read from the graph in each hop, so that a large library stays fast.
 DAMPING = 0.5
@@ -54,9 +54,8 @@ def page_rank(links: Iterable[tuple[str, str, float]], start: Mapping[str, float
 
 
 class ConnectionSearch:
-    def __init__(self, facts: FactGraph, choose: Callable[[str, list[str]], Sequence[int]] | None = None, *,
-                 limit: int = 15) -> None:
-        self.facts, self.graph, self.choose, self.limit = facts, facts.graph, choose, limit
+    def __init__(self, facts: FactGraph, *, limit: int = 15) -> None:
+        self.facts, self.graph, self.limit = facts, facts.graph, limit
 
     def embed(self, question: str) -> list[float]:
         return self.facts.fact_vector.embedding.embed(question)
@@ -76,9 +75,6 @@ class ConnectionSearch:
                                              active_version_ids=version_ids, query_vector=vector)
         known = self.facts.visible([hit.chunk_id for hit in hits], version_ids)
         first = [(known[hit.chunk_id], hit.score) for hit in hits if hit.chunk_id in known and hit.score > 0]
-        if self.choose is not None and first:
-            chosen = self.choose(question, [fact.sentence for fact, _ in first])
-            first = [first[number] for number in dict.fromkeys(chosen) if 0 <= number < len(first)]
         if not first:
             return None
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -256,11 +255,7 @@ class GraphMindApplication:
             selected_provider.inference_lock = self.inference.lock_path
             share_computer(selected_provider, settings)
         if self.hybrid is not None and settings.graph_search:
-            chooser = selected_provider
-            if getattr(chooser, "max_retries", 0) > 1:  # The answer should not wait long for an optional step.
-                chooser = copy.copy(chooser)
-                chooser.max_retries = 1
-            self.hybrid.connections = ConnectionSearch(self.facts, getattr(chooser, "choose_facts", None))
+            self.hybrid.connections = ConnectionSearch(self.facts)
         self.answers = AnswerService(
             self.metadata,
             self.router,

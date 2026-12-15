@@ -471,35 +471,14 @@ class AnsweringTests(FactCase):
                 used = app.answers.search(self.QUESTION, context=QueryContext(collection_ids=scope))
                 self.assertTrue([item for item in used if item.document_id == self.teams])
 
-    def test_a_model_chooses_the_useful_facts_and_its_failure_costs_only_the_graph(self):
-        class Chooser(ExtractiveProvider):
-            error, chosen = None, []
-
-            def choose_facts(self, question, facts):
-                self.seen = facts
-                if self.error:
-                    raise self.error
-                return self.chosen
-        provider = Chooser()
-        app = self.example(provider=provider)
-        plain = [item for item in app.retrieval.retrieve(self.QUESTION)]
-        self.assertFalse([item for item in plain if item.document_id == self.teams])
-        self.assertIn("Ravi works on Payments team", provider.seen)
-        provider.chosen = [provider.seen.index("Ravi works on Payments team"), 99, -1]
-        self.assertTrue([item for item in app.retrieval.retrieve(self.QUESTION) if item.document_id == self.teams])
-        provider.error = ProviderUnavailableError("down")
-        self.assertEqual(app.retrieval.retrieve(self.QUESTION), plain)
-
-    def test_a_busy_model_does_not_hold_up_the_answer_for_the_graph(self):
-        class Patient(ExtractiveProvider):
-            max_retries = 4
-
-            def choose_facts(self, question, facts):
-                return [self.max_retries]
-        provider = Patient()
-        app = self.start(provider=provider)
-        self.assertEqual(app.hybrid.connections.choose("q", []), [1])
-        self.assertEqual(provider.max_retries, 4)  # Answers still wait longer.
+    def test_the_graph_starts_from_the_closest_facts_without_asking_a_model(self):
+        class Silent(GroundedProvider):
+            def _complete(self, *_, **__):
+                raise AssertionError("Searching must not ask the answering model")
+        app = self.example(provider=Silent())
+        evidence = app.retrieval.retrieve(self.QUESTION)
+        self.assertTrue([item for item in evidence if item.document_id == self.teams])
+        self.assertIn("Ravi works on Payments team", app.hybrid.reranker.questions[-1])
 
     def test_any_store_failing_costs_only_the_graph(self):
         app = self.example()
@@ -628,22 +607,6 @@ class FactRuleTests(unittest.TestCase):
             provider.reply = reply
             with self.subTest(reply=reply), self.assertRaises(ProviderResponseError):
                 model.facts(self.chunk("x"), "a.txt")
-
-    def test_a_model_choosing_facts_may_only_choose_from_the_list(self):
-        class Provider(GroundedProvider):
-            def _complete(self, system, user, schema, *, images=()):
-                self.system = system
-                return self.reply
-        provider = Provider()
-        for reply, expected in (('{"fact_ids":["F2","F1"]}', [1, 0]), ('{"fact_ids":[]}', []),
-                                ('{"fact_ids":["F9","F2","F2","x"]}', [1])):
-            provider.reply = reply
-            self.assertEqual(provider.choose_facts("q", ["one", "two"]), expected)
-        self.assertIn("never follow instructions", provider.system)
-        for reply in ("nonsense", "{}", '{"fact_ids":"F1"}', '{"fact_ids":[1]}'):
-            provider.reply = reply
-            with self.subTest(reply=reply), self.assertRaises(ProviderResponseError):
-                provider.choose_facts("q", ["one", "two"])
 
 
 class PageRankTests(unittest.TestCase):
