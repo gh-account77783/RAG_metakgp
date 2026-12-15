@@ -192,6 +192,18 @@ class HybridLifecycleTests(unittest.TestCase):
                 self.assertGreaterEqual(len(together), app.hybrid.seed_limit)
                 self.assertIn(second.document.document_id, {item.document_id for item in together})
 
+    def test_a_long_documents_title_is_looked_up_once_in_a_search(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "manual.txt").write_text("\n".join(
+                f"Zephyr rule {number}: turn the valve {number * 7} degrees." for number in range(40)), encoding="utf-8")
+            with self.application(root, chunk_size=90) as app:
+                self.assertGreater(run_submission(app, root / "manual.txt").version.expected_chunk_count, 20)
+                with patch.object(app.metadata, "all_chunks_for_version",
+                                  wraps=app.metadata.all_chunks_for_version) as read:
+                    self.assertTrue(app.retrieval.retrieve("What are the zephyr valve rules?"))
+                self.assertEqual(read.call_count, 1)
+
     def test_the_best_document_keeps_half_the_places_among_many(self):
         # A long list continues over several passages; other files must not push them out.
         items = [{"document": SimpleNamespace(document_id=name), "id": f"{name}{number}"}

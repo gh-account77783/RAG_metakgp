@@ -208,8 +208,9 @@ class HybridGraphMind:
                         raise ManifestUnavailableError("Passage inventory differs from the derived index")
                     document, version = self.sources.active(
                         self.indexes.metadata.version(index.source_version_id).document_id, index.source_version_id)
+                    title = titles.get(owner) or source_title(index)
                     cache[owner] = {item["unit_id"]: {**item, "document": document, "version": version,
-                                                   "title": titles.get(owner) or source_title(index)}
+                                                   "title": title}
                                     for item in payload}
                 if identifier not in cache[owner]:
                     raise ManifestUnavailableError("Retrieved passage is outside its authenticated inventory")
