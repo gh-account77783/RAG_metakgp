@@ -43,6 +43,8 @@ def models_in_use(settings: Settings) -> list[dict[str, str]]:
         found.append(entry("facts", "ollama", settings.answer_model, settings.ollama_base_url))
     elif settings.graph_search and settings.facts_api_key:
         found.append(entry("facts", "openai", settings.facts_model, settings.facts_base_url))
+    if settings.answer_check and settings.check_model:
+        found.append(entry("checks", "openai", settings.check_model, settings.check_base_url))
     return found
 
 
@@ -57,6 +59,7 @@ def check_models(app: Any) -> list[dict[str, Any]]:
             Evidence("c1", "check", "check", "check.txt", "line 1", SAMPLE, "check", 1.0)]),
         "search": lambda: app.embedding.embed(SAMPLE),
         "ranking": ranking,
+        "checks": lambda: app.answers.checker.check([(SAMPLE, [SAMPLE])], "Who manages the harbour office?"),
         "facts": lambda: app.facts.model.facts(Chunk("check", "check", "check", 0, SAMPLE, "line 1", 0, 0), "check.txt"),
     }
     results = []
@@ -125,5 +128,6 @@ def overview(app: Any, documents: list[dict[str, Any]]) -> dict[str, Any]:
         "failures": [{"name": item["name"], "error_code": item["error_code"]}
                      for item in documents if item["status"] == "failed"][:MOST_FAILURES],
         "facts": facts,
+        "checks": {"on": app.answers.checks_answers(), "configured": app.settings.answer_check},
         "people": known_people(app.settings),
     }

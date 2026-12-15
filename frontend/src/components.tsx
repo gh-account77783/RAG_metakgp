@@ -44,7 +44,7 @@ const LABELS = {supported: "Backed by its sources", unsupported: "Not backed by 
 
 export function AnswerPanel({answer, onSource}: {answer: Answer | null; onSource: (source: Citation) => void}) {
   if (!answer) return <section className="empty-state"><h2>Ask your documents</h2>
-    <p>Every answer shows its sources, and each sentence is checked against them.</p></section>;
+    <p>Every answer shows its sources, and says which sentences were checked against them.</p></section>;
   if (answer.outcome !== "answer") return <section className="answer-panel" aria-label="Answer">
     <h2>No supported answer</h2><p>{answer.answer}</p></section>;
   const parts = answerParts(answer);

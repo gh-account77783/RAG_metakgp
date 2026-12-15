@@ -52,6 +52,26 @@ class AdminPageTests(LibraryCase):
         self.assertEqual(json.loads(printed.call_args.args[0]), {"on": True})
         self.assertTrue(self.app.metadata.reading_facts())
 
+    def test_an_administrator_can_stop_and_restart_checking_answers(self):
+        self.assertEqual(self.admin().json()["checks"], {"on": True, "configured": True})
+        for token, status in (("web-reader", 403), ("red-token", 401)):
+            with self.subTest(token=token):
+                self.assertEqual(self.post("/api/admin/checks", token, json={"on": False}).status_code, status)
+        self.assertEqual(self.post("/api/admin/checks", json={"on": "no"}).status_code, 400)
+        self.assertEqual(self.post("/api/admin/checks", headers={"Origin": "https://evil.example.test"},
+                                   json={"on": False}).status_code, 403)
+        self.assertTrue(self.app.metadata.checking_answers())
+        stopped = self.post("/api/admin/checks", json={"on": False})
+        self.assertEqual((stopped.status_code, stopped.json()), (200, {"on": False}))
+        self.assertFalse(self.app.answers.checks_answers())
+        self.assertFalse(self.admin().json()["checks"]["on"])
+        for words, expected in ((["checks"], {"on": False}), (["checks", "on"], {"on": True})):
+            with patch.object(cli, "_settings", return_value=self.settings), \
+                    patch("sys.argv", ["graphmind", *words]), patch("builtins.print") as printed:
+                cli.main()
+            self.assertEqual(json.loads(printed.call_args.args[0]), expected)
+        self.assertTrue(self.app.answers.checks_answers())
+
     def test_files_that_could_not_be_read_are_named(self):
         submission = self.app.ingestion.prepare_upload(b"Words", "bad.txt", collection_id="default")
         with patch.object(self.app.hybrid.vector, "upsert_version", side_effect=RuntimeError("broken store")):

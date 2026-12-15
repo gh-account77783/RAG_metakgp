@@ -98,7 +98,7 @@ package is checked against a recorded hash.
 
 Optional profile fields: `project_name`, `secret_gid`, `models_dir`, `imports_dir`, `answer_model`,
 `embedding_model`, `reranker_model`, `bedrock_region`, `google_file`,
-`monitoring`, `facts` and `gpu`. Nobody can sign up on their own, and GraphMind sends no email:
+`monitoring`, `facts`, `checks` and `gpu`. Nobody can sign up on their own, and GraphMind sends no email:
 your app signs up its own users and calls GraphMind with its app credentials, and an
 administrator creates and resets GraphMind accounts (below).
 
@@ -177,6 +177,30 @@ An administrator can stop reading new uploads on the **Admin** page, or with
 meanwhile). Each question can also leave the graph out: `use_graph` in the API.
 `graph_search = false` in `reader.toml`, then `gm restart reader worker`, turns
 all of it off.
+
+## Checked answers
+
+After an answer is written, a second model call labels each sentence as supported by its
+passages or not. It never changes the answer. The answering model does this unless the
+profile names another one, on any OpenAI-compatible service:
+
+```json
+"checks": {"base_url": "https://models.example.com/v1", "model": "model-name",
+           "key_file": "/srv/graphmind-private/check-key", "requests_per_minute": 60}
+```
+
+That service then receives the question, the answer and the passages it cites. In an
+installation you already have, set `check_base_url` and `check_model` in `reader.toml` and
+`GRAPHMIND_CHECK_API_KEY` in `reader.env`, then `gm restart reader worker`.
+
+Switch checking off and on again on the **Admin** page, or with:
+
+```sh
+gm admin checks off    # quicker answers, with unchecked sentences
+gm admin checks on
+```
+
+`"checks": false` in the profile leaves it out altogether.
 
 ## Charts
 

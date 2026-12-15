@@ -83,7 +83,7 @@ class GraphMindTokenVerifier(TokenVerifier):
 
 _ROUTES = {"/", "/login", "/auth/callback", "/auth/refresh", "/logout",
            "/api/ask", "/api/search", "/api/catalog", "/api/documents", "/api/documents/delete", "/api/upload",
-           "/api/admin", "/api/admin/facts",
+           "/api/admin", "/api/admin/facts", "/api/admin/checks",
            "/health/live", "/health/ready", "/mcp",
            "/.well-known/oauth-protected-resource/mcp", "/assets/graphmind.js", "/assets/graphmind.css",
            "/assets/notices.txt", "/v1/me", "/v1/collections", "/v1/documents", "/v1/answer", "/v1/search",
@@ -781,14 +781,25 @@ def create_product_server(
             return await reader_work(lambda: overview(application, library.documents(allowed)))
         return await browser_operation(request, run)
 
+    def switched(payload, allowed) -> bool:
+        if allowed.readable is not None:
+            raise AuthorizationDeniedError("Only an administrator can change this")
+        if not isinstance(payload.get("on"), bool):
+            raise ValueError("Invalid choice")
+        return payload["on"]
+
+    @server.custom_route("/api/admin/checks", methods=["POST"])
+    async def browser_checking_answers(request: Request) -> Response:
+        async def run(payload, allowed):
+            on = switched(payload, allowed)
+            await reader_work(application.metadata.set_checking_answers, on)
+            return {"on": on}
+        return await browser_operation(request, run)
+
     @server.custom_route("/api/admin/facts", methods=["POST"])
     async def browser_reading_facts(request: Request) -> Response:
         async def run(payload, allowed):
-            if allowed.readable is not None:
-                raise AuthorizationDeniedError("Only an administrator can change this")
-            if not isinstance(payload.get("on"), bool):
-                raise ValueError("Invalid choice")
-            await reader_work(application.metadata.set_reading_facts, payload["on"])
+            await reader_work(application.metadata.set_reading_facts, switched(payload, allowed))
             if payload["on"] and application.facts is not None and application.facts.model is not None:
                 await reader_work(application.facts.request_missing)  # Files uploaded while it was off.
             return {"on": payload["on"]}

@@ -56,6 +56,10 @@ _ENV_KEYS = {
     "GRAPHMIND_ANSWER_MAX_CONTEXT_CHARS": "answer_max_context_chars",
     "GRAPHMIND_ANSWER_MAX_OUTPUT_TOKENS": "answer_max_output_tokens",
     "GRAPHMIND_ANSWER_CHECK": "answer_check",
+    "GRAPHMIND_CHECK_BASE_URL": "check_base_url",
+    "GRAPHMIND_CHECK_API_KEY": "check_api_key",
+    "GRAPHMIND_CHECK_MODEL": "check_model",
+    "GRAPHMIND_CHECK_REQUESTS_PER_MINUTE": "check_requests_per_minute",
     "GRAPHMIND_ANSWER_LOCAL_CONTEXT_TOKENS": "answer_local_context_tokens",
     "GRAPHMIND_RETRIEVAL_SEED_LIMIT": "retrieval_seed_limit",
     "GRAPHMIND_RETRIEVAL_PROFILE": "retrieval_profile",
@@ -217,6 +221,11 @@ class Settings:
     answer_max_context_chars: int = 24_000
     answer_max_output_tokens: int = 1500
     answer_check: bool = True  # Judge every sentence against the passages it cites.
+    # A model of its own for that, on any OpenAI-compatible service. Without one, the answering model does it.
+    check_base_url: str = ""
+    check_api_key: str = field(default="", repr=False)
+    check_model: str = ""
+    check_requests_per_minute: int = 0  # 0 means unlimited.
     answer_local_context_tokens: int = 16_384
     retrieval_seed_limit: int = 10
     retrieval_profile: str = "legacy"
@@ -373,6 +382,7 @@ class Settings:
             "max_queued_queries",
             "openai_requests_per_minute",
             "facts_requests_per_minute",
+            "check_requests_per_minute",
             "identity_http_timeout_seconds",
             "browser_max_request_bytes",
             "browser_max_fetch_chars",
@@ -429,7 +439,8 @@ class Settings:
         for used, name in (("openai" in {self.embedding_provider, self.answer_provider}, "openai_base_url"),
                            (self.embedding_provider == "openai" and self.embedding_api_key, "embedding_base_url"),
                            (self.reranker_provider == "cohere", "reranker_base_url"),
-                           (self.facts_api_key, "facts_base_url")):
+                           (self.facts_api_key, "facts_base_url"),
+                           (self.check_api_key or self.check_model, "check_base_url")):
             if used and not _private_address(getattr(self, name)):
                 raise ConfigurationError(f"{name} must be a plain HTTPS address, or HTTP on this computer")
         # It reuses the model service's key, which must never reach anyone else.
@@ -443,6 +454,10 @@ class Settings:
         if self.facts_api_key:
             if not self.facts_model.strip() or self.facts_requests_per_minute < 0:
                 raise ConfigurationError("Reading facts needs a facts_model and a valid request limit")
+        if (self.check_api_key or self.check_model or self.check_base_url) and not (
+                self.check_api_key and self.check_model.strip() and self.check_requests_per_minute >= 0):
+            raise ConfigurationError(
+                "A checking model needs check_base_url, check_model, its key and a valid request limit")
         if not re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d", self.bedrock_region):
             raise ConfigurationError("bedrock_region must be an AWS region such as us-west-2")
         if (self.retrieval_profile == "hybrid" and "graphmind" in self.enabled_engines
@@ -710,6 +725,10 @@ class Settings:
             "answer_max_context_chars": self.answer_max_context_chars,
             "answer_max_output_tokens": self.answer_max_output_tokens,
             "answer_check": self.answer_check,
+            "check_base_url": self.check_base_url,
+            "check_api_key": "<configured>" if self.check_api_key else "<missing>",
+            "check_model": self.check_model,
+            "check_requests_per_minute": self.check_requests_per_minute,
             "answer_local_context_tokens": self.answer_local_context_tokens,
             "retrieval_seed_limit": self.retrieval_seed_limit,
             "retrieval_graph_limit": self.retrieval_graph_limit,

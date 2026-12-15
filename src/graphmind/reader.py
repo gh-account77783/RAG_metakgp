@@ -102,7 +102,8 @@ class ReaderService:
         scope = context.collection_ids
         indexes = self.application.indexes.current(context.engine_id, collection_ids=scope)
         parts = [question.strip(), context.engine_id, sorted(context.document_ids),
-                 None if scope is None else sorted(scope), remove_unsupported, context.use_graph, self._configuration,
+                 None if scope is None else sorted(scope), remove_unsupported, context.use_graph,
+                 self.application.metadata.checking_answers(), self._configuration,
                  [[item.source_version_id, item.index_id] for item in indexes]]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 

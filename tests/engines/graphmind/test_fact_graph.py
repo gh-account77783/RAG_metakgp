@@ -15,7 +15,7 @@ from graphmind.rag.components.contracts import Chunk, QueryContext, SearchHit
 from graphmind.rag.graphmind.connections import page_rank
 from graphmind.rag.graphmind.facts import ModelFacts, grounded, name_key
 from graphmind.reader import ReaderService
-from graphmind.service import GraphMindApplication, build_fact_model
+from graphmind.service import GraphMindApplication, build_checker, build_fact_model
 from graphmind.storage import MemoryGraphStore, MemoryVectorStore
 from tests.support.application import make_settings
 
@@ -304,6 +304,18 @@ class SettingTests(FactCase):
         settings = make_settings(self.root, **self.KEY, facts_requests_per_minute=5)
         self.assertIsInstance(build_fact_model(settings), ModelFacts)
         self.assertNotIn("not-a-real-key", str(settings.diagnostics()) + repr(settings))
+
+    def test_checking_can_have_a_model_and_key_of_its_own(self):
+        self.assertIsNone(build_checker(make_settings(self.root)))
+        key = {"check_api_key": "not-a-real-key", "check_base_url": "https://models.example.test/v1",
+               "check_model": "checker-1"}
+        settings = make_settings(self.root, **key, check_requests_per_minute=5)
+        self.assertEqual(build_checker(settings).model, "checker-1")
+        self.assertNotIn("not-a-real-key", str(settings.diagnostics()) + repr(settings))
+        for wrong in ({"check_base_url": ""}, {"check_base_url": "http://models.example.test/v1"},
+                      {"check_model": " "}, {"check_api_key": ""}, {"check_requests_per_minute": -1}):
+            with self.subTest(wrong=wrong), self.assertRaises(ConfigurationError):
+                make_settings(self.root, **{**key, **wrong})
 
     def test_the_key_is_never_sent_unprotected(self):
         for wrong in ({"facts_base_url": ""}, {"facts_base_url": "http://models.example.test/v1"}, {"facts_model": " "}):

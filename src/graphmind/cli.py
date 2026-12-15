@@ -116,6 +116,9 @@ def _parser() -> argparse.ArgumentParser:
         "facts", help="Read facts in files uploaded before this was switched on, or that failed")
     facts_parser.add_argument("reading", nargs="?", choices=("on", "off"),
                               help="Start or stop reading new uploads into the graph")
+    checks_parser = subcommands.add_parser("checks", help="Show or change whether answers are checked")
+    checks_parser.add_argument("checking", nargs="?", choices=("on", "off"),
+                               help="Start or stop checking each answer sentence against its passages")
     subcommands.add_parser("status", help="List documents and durable jobs")
     subcommands.add_parser(
         "embedding-status", help="Compare configured and active index embedding fingerprints"
@@ -424,6 +427,10 @@ def main(argv: list[str] | None = None) -> None:
                     raise ConfigurationError("Reading facts is not configured")
                 app.facts.request_missing()
                 print(json.dumps(app.facts.progress(), indent=2))
+            elif args.command == "checks":
+                if args.checking:
+                    app.metadata.set_checking_answers(args.checking == "on")
+                print(json.dumps({"on": app.answers.checks_answers()}, indent=2))
             elif args.command == "status":
                 print(json.dumps(_status(app), indent=2))
             elif args.command == "embedding-status":

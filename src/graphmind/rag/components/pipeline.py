@@ -5,7 +5,7 @@ import threading
 import time
 import uuid
 from dataclasses import replace
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,10 +37,14 @@ class AnswerService:
         queue_timeout: float = 1.0,
         sources: SourceService | None = None,
         check_answers: bool = True,
+        checking: Callable[[], bool] = lambda: True,
+        checker: Any = None,
         question_lock: Path | None = None,
     ) -> None:
         self.metadata = metadata
         self.check_answers = check_answers
+        self.checking = checking  # An administrator's switch, read for every answer.
+        self.checker = checker  # Without one, the answering model checks.
         self.question_lock = question_lock  # Held while answering, so that background reading waits.
         self.retrieval = retrieval
         self.provider = provider
@@ -50,6 +54,16 @@ class AnswerService:
         self._capacity = threading.BoundedSemaphore(max_concurrent_queries)
         self._waiters = 0
         self._waiters_lock = threading.Lock()
+
+    def checks_answers(self) -> bool:
+        return self.check_answers and self.checking()
+
+    def _judge(self, question: str):
+        check = getattr(self.checker or self.provider, "check", None)
+        return check and (lambda claims: check(claims, question))
+
+    def _calls(self) -> int:
+        return sum(int(getattr(model, "call_count", 0)) for model in (self.provider, self.checker))
 
     def _acquire_capacity(self) -> bool:
         if self._capacity.acquire(blocking=False):
@@ -99,8 +113,7 @@ class AnswerService:
         sentences = answer.sentences
         if not sentences and answer.outcome is Outcome.ANSWER:
             sentences = (AnswerSentence(answer.answer, answer.citation_ids),)
-        check_claims = getattr(self.provider, "check", None) if self.check_answers else None
-        judge = check_claims and (lambda claims: check_claims(claims, question))
+        judge = self._judge(question) if sentences and self.checks_answers() else None
         sentences, check = check_sentences(sentences, evidence, judge, question) if sentences else ((), "off")
         if cancel_event is not None and cancel_event.is_set():
             raise QueryCancelledError("Query was cancelled")
@@ -116,7 +129,7 @@ class AnswerService:
         # All context can influence the answer, including passages not cited by
         # the provider. Recheck the complete input snapshot before delivery.
         self.sources.assert_current(item.version_id for item in evidence)
-        provider_calls_after = int(getattr(self.provider, "call_count", provider_calls_before))
+        provider_calls_after = self._calls()
         return QueryResult(
             outcome=outcome,
             answer=text,
@@ -182,9 +195,8 @@ class AnswerService:
         if not self._acquire_capacity():
             raise QueryCapacityError("Query capacity is full")
         try:
-            check_claims = getattr(self.provider, "check", None) if self.check_answers else None
-            judge = check_claims and (lambda claims: check_claims(claims, question))
-            labelled, check = check_sentences(sentences, evidence, judge, question)
+            # Asked for outright, so it happens even when answers are not checked.
+            labelled, check = check_sentences(sentences, evidence, self._judge(question), question)
             return labelled, check == "complete"
         finally:
             self._capacity.release()
@@ -237,7 +249,7 @@ class AnswerService:
                 (),
             )
         evidence: tuple[Evidence, ...] = ()
-        provider_calls_before = int(getattr(self.provider, "call_count", 0))
+        provider_calls_before = self._calls()
         try:
             if cancel_event is not None and cancel_event.is_set():
                 raise QueryCancelledError("Query was cancelled")
@@ -255,9 +267,7 @@ class AnswerService:
         except RetryableQueryError:
             raise
         except GraphMindError as exc:
-            provider_calls_after = int(
-                getattr(self.provider, "call_count", provider_calls_before)
-            )
+            provider_calls_after = self._calls()
             return (
                 QueryResult(
                     outcome=Outcome.ERROR,

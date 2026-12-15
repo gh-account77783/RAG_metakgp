@@ -185,6 +185,28 @@ class AnswerServiceTests(unittest.TestCase):
         self.assertEqual(result.verification["sentence_check"], "off")
         self.assertEqual(self.provider.call_count, 1)
 
+    def test_an_administrator_can_switch_checking_off_and_on_again(self):
+        on = [False]
+        service = self.service(self.reply, self.reply, verdicts(True, False), checking=lambda: on[0])
+        result = service.query("Leave?")
+        self.assertEqual((result.verification["sentence_check"], self.provider.call_count), ("off", 1))
+        on[0] = True
+        self.assertEqual(service.query("Leave?").verification["sentence_check"], "complete")
+
+    def test_a_model_of_its_own_can_check(self):
+        checker = ScriptedProvider(verdicts(True, False))
+        result = self.service(self.reply, checker=checker).query("Leave?")
+        self.assertEqual([item.support for item in result.sentences], [Support.SUPPORTED, Support.UNSUPPORTED])
+        self.assertEqual((self.provider.call_count, checker.call_count), (1, 1))
+        self.assertEqual(result.verification["provider_calls"], 2)
+
+    def test_checking_on_request_works_while_answers_are_not_checked(self):
+        sentence = (AnswerSentence("Leave is 21 days a year.", ("c1",)),)
+        for options in ({"check_answers": False}, {"checking": lambda: False}):
+            with self.subTest(options=list(options)):
+                labelled, complete = self.service(verdicts(True), **options).verify(sentence, EVIDENCE)
+                self.assertEqual((labelled[0].support, complete), (Support.SUPPORTED, True))
+
     def test_a_simple_provider_still_gets_one_sentence(self):
         service = self.service()
         service.provider = SimpleNamespace(answer=lambda *_: ProviderAnswer(Outcome.ANSWER, "Leave is 21 days.", ("c1",)))

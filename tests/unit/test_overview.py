@@ -35,8 +35,22 @@ class ModelTests(unittest.TestCase):
                          [("answers", "chat-1", "models.example.test"), ("search", "m", "this computer"),
                           ("ranking", "rank-1", "Amazon Bedrock, us-west-2"),
                           ("facts", "facts-1", "facts.example.test")])
+        own = {"check_base_url": "https://check.example.test/v1", "check_model": "check-1", "check_api_key": SECRET}
+        self.assertIn(("checks", "check-1", "check.example.test"), self.found(**own))
+        self.assertNotIn("checks", [use for use, *_ in self.found(**own, answer_check=False)])
         self.assertEqual(self.found(answer_provider="extractive", embedding_provider="hash"), [])
         self.assertNotIn(SECRET, json.dumps(models_in_use(self.settings(embedding_api_key=SECRET))))
+
+    def test_the_checking_model_is_tried_too(self):
+        tried = []
+        app = SimpleNamespace(
+            settings=self.settings(check_base_url="https://check.example.test/v1", check_model="check-1",
+                                   check_api_key=SECRET),
+            answers=SimpleNamespace(provider=SimpleNamespace(answer=lambda *_: None),
+                                    checker=SimpleNamespace(check=lambda *asked: tried.append(asked) or [True])),
+            embedding=SimpleNamespace(embed=lambda text: [0.0]))
+        self.assertTrue(all(item["works"] for item in check_models(app)))
+        self.assertEqual(len(tried), 1)
 
     def test_checking_says_which_model_fails_and_why(self):
         def refuse(*_):

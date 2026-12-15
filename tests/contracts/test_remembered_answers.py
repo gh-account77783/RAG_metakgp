@@ -69,6 +69,15 @@ class RememberedAnswerTests(RememberedCase):
             self.ask()
             self.assertEqual(self.worked, before + 1, values)
 
+    def test_switching_checking_counts_as_a_new_question(self):
+        self.ask()
+        self.app.metadata.set_checking_answers(False)
+        self.ask()
+        self.assertEqual(self.worked, 2)
+        self.app.metadata.set_checking_answers(True)
+        self.ask()
+        self.assertEqual(self.worked, 2)
+
     def test_a_replaced_document_is_never_answered_from_memory(self):
         self.assertIn("ORCHID", json.dumps(self.ask()))
         self.app.cache = None  # As if the clearing step had been missed.

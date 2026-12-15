@@ -136,6 +136,17 @@ def build_fact_model(settings: Settings, inference: LocalInference | None = None
                                      max_output_tokens=8192))
 
 
+def build_checker(settings: Settings) -> OpenAIProvider | None:
+    """Checking may have its own model, key and request limit. Without them, the answering model checks."""
+    if not settings.check_model:
+        return None
+    limit = settings.check_requests_per_minute
+    pace = RequestPace(settings.data_dir / ".check-requests", limit).wait if limit else None
+    return OpenAIProvider(OpenAIClient(settings.check_base_url, settings.check_api_key, pace=pace), settings.check_model,
+                          timeout=float(settings.answer_timeout_seconds), max_retries=settings.answer_max_retries,
+                          max_output_tokens=8192)
+
+
 def build_vector_store(settings: Settings, embedding: EmbeddingProvider, *, kind: str = "") -> ChromaVectorStore:
     """``kind`` is empty, or names what the collection holds: hybrid, facts or names."""
     return ChromaVectorStore(str(settings.chroma_dir / "hybrid" if kind else settings.chroma_dir),
@@ -265,6 +276,8 @@ class GraphMindApplication:
             queue_timeout=settings.query_queue_timeout_seconds,
             sources=self.sources,
             check_answers=settings.answer_check,
+            checking=self.metadata.checking_answers,
+            checker=build_checker(settings),
             question_lock=(self.inference.question_lock if any(
                 getattr(model, "inference_lock", None) for model in (self.embedding, selected_provider)) else None),
         )

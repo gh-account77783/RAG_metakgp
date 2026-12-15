@@ -342,16 +342,30 @@ class MetadataStore:
                 found.update({str(row[0]): tuple(json.loads(str(row[1]))) for row in rows if row[1] != "[]"})
         return found
 
-    def reading_facts(self) -> bool:
-        """Whether new uploads are read into the fact graph. On unless an administrator turned it off."""
+    def _switched_on(self, name: str) -> bool:
+        """On unless an administrator turned it off."""
         with self.connection() as connection:
-            row = connection.execute("SELECT value FROM options WHERE name = 'reading_facts'").fetchone()
+            row = connection.execute("SELECT value FROM options WHERE name = ?", (name,)).fetchone()
         return row is None or row[0] == "on"
 
-    def set_reading_facts(self, on: bool) -> None:
+    def _switch(self, name: str, on: bool) -> None:
         with self.transaction() as connection:
-            connection.execute("INSERT INTO options(name, value) VALUES ('reading_facts', ?) "
-                               "ON CONFLICT(name) DO UPDATE SET value = excluded.value", ("on" if on else "off",))
+            connection.execute("INSERT INTO options(name, value) VALUES (?, ?) "
+                               "ON CONFLICT(name) DO UPDATE SET value = excluded.value", (name, "on" if on else "off"))
+
+    def reading_facts(self) -> bool:
+        """Whether new uploads are read into the fact graph."""
+        return self._switched_on("reading_facts")
+
+    def set_reading_facts(self, on: bool) -> None:
+        self._switch("reading_facts", on)
+
+    def checking_answers(self) -> bool:
+        """Whether each answer sentence is checked against its passages."""
+        return self._switched_on("checking_answers")
+
+    def set_checking_answers(self, on: bool) -> None:
+        self._switch("checking_answers", on)
 
     def register_collection(self, collection_id: str, owner: str, name: str) -> None:
         """Record a collection once; an existing id keeps its original owner."""

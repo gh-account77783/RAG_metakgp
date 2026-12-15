@@ -80,7 +80,10 @@ question. Each sentence carries one label:
 | `unsupported` | The check found that they do not, or a number or quotation differs |
 | `unchecked` | The check could not run. Treat it as unsupported. |
 
-The check is made by a model and can be wrong in either direction.
+The check is made by a model and can be wrong in either direction. It labels
+sentences and never changes them. An administrator can switch it off; answers are then
+quicker, every sentence a model would have judged is `unchecked`, and
+`verification.sentence_check` is `off`. `POST /v1/verify` still checks.
 
 Asking exactly the same question again within an hour may return the same answer
 at once, with `"cached": true` in `verification`. A changed document is never

@@ -147,6 +147,28 @@ class DockerConfigurationTests(unittest.TestCase):
         prepare(self.profile, self.root / 'no-facts')
         self.assertEqual(self.load(self.root / 'no-facts').facts_api_key, '')
 
+    def test_checking_answers_can_have_its_own_model_or_be_left_out(self):
+        (self.root / 'check-key').write_text('fixture-check-key-value\n')
+        checks = {'base_url': 'https://models.example.test/v1', 'model': 'maker/checker-1',
+                  'key_file': str(self.root / 'check-key'), 'requests_per_minute': 20}
+        output = self.root / 'checks'
+        report = prepare({**self.profile, 'checks': checks}, output)
+        settings = self.load(output)
+        self.assertEqual((settings.answer_check, settings.check_base_url, settings.check_model, settings.check_api_key,
+                          settings.check_requests_per_minute),
+                         (True, 'https://models.example.test/v1', 'maker/checker-1', 'fixture-check-key-value', 20))
+        shown = json.dumps(report) + (output / 'reader.toml').read_text() + (output / 'compose.env').read_text()
+        self.assertNotIn('fixture-check-key-value', shown)
+        for wrong in ({}, True, 'ollama', {**checks, 'extra': 1}, {**checks, 'model': 'two words'},
+                      {**checks, 'base_url': 'http://models.example.test/v1'}):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                prepare({**self.profile, 'checks': wrong}, self.root / 'wrong-checks')
+        prepare({**self.profile, 'checks': False}, self.root / 'no-checks')
+        self.assertFalse(self.load(self.root / 'no-checks').answer_check)
+        prepare(self.profile, self.root / 'usual-checks')
+        usual = self.load(self.root / 'usual-checks')
+        self.assertEqual((usual.answer_check, usual.check_model), (True, ''))
+
     def custom(self, **values):
         (self.root / 'model-key').write_text('fixture-model-key-value\n')
         (self.root / 'other-key').write_text('fixture-other-key-value\n')

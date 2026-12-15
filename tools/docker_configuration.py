@@ -53,7 +53,7 @@ KEYS = {'bedrock': ('bedrock_key_file', 'GRAPHMIND_BEDROCK_API_KEY'),
 REQUIRED = {'schema_version', 'mode', 'models'}
 OPTIONAL = {'project_name', 'secret_gid', 'reader_host', 'identity_host', 'acme_email',
             'google_file', 'models_dir', 'imports_dir', 'bedrock_key_file', 'nvidia_key_file', 'bedrock_region', 'answer_model', 'embedding_model',
-            'reranker_model', 'local_reranker', 'monitoring', 'facts', 'answers', 'search', 'ranking', 'gpu'}
+            'reranker_model', 'local_reranker', 'monitoring', 'facts', 'checks', 'answers', 'search', 'ranking', 'gpu'}
 LOCAL_PORTS = (8000, 8001)
 # Saves typing the long Compose command, and keeps admin commands from restarting anything.
 LAUNCHER = """#!/bin/sh
@@ -187,6 +187,13 @@ def model_settings(profile):
         if not profile.get(field):
             raise ValueError(f'These models need {field}, a private file holding only the API key')
         secret[setting] = key_text(profile[field])
+    if profile.get('checks') is False:
+        values['answer_check'] = False
+    elif profile.get('checks') is not None:  # Checks answers with a model named here; otherwise the answering model does.
+        checks = model_service(profile, 'checks', ('base_url', 'model', 'key_file'), ('requests_per_minute',))
+        values.update(check_base_url=checks['base_url'], check_model=checks['model'],
+                      check_requests_per_minute=checks.get('requests_per_minute', 0))
+        secret['GRAPHMIND_CHECK_API_KEY'] = key_text(checks['key_file'])
     if profile.get('facts') is not None:  # Reads every uploaded passage with a model named here in full.
         facts = profile['facts']
         if facts == 'ollama':  # The model on this computer, which lets questions go first.
