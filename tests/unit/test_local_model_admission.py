@@ -14,6 +14,24 @@ from graphmind.rag.components.embeddings import OllamaEmbedding
 
 
 class LocalModelAdmissionTests(unittest.TestCase):
+    def test_only_a_question_gets_the_instruction_its_model_was_trained_with(self):
+        sent = []
+
+        class Transport:
+            def request_json(self, method, url, **options):
+                if method == "GET":
+                    return {"models": [{"name": name, "digest": "a" * 64, "details": {"quantization_level": "Q8_0"}}
+                                       for name in ("qwen3-embedding:0.6b", "bge-m3:latest")]}
+                sent.extend(options["payload"]["input"])
+                return {"embeddings": [[1.0] * 64 for _ in options["payload"]["input"]]}
+        for model in ("qwen3-embedding:0.6b", "bge-m3"):
+            embedding = OllamaEmbedding("http://127.0.0.1:21434", model, model, dimension=64, transport=Transport())
+            embedding.embed("Who manages Payments?")
+            embedding.embed_many(["Asha manages Payments."])
+        self.assertTrue(sent[0].startswith("Instruct: "))
+        self.assertTrue(sent[0].endswith("\nQuery:Who manages Payments?"))
+        self.assertEqual(sent[1:], ["Asha manages Payments.", "Who manages Payments?", "Asha manages Payments."])
+
     def test_local_chat_and_workers_share_admission_and_release_ollama_weights(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

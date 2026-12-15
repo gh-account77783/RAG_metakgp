@@ -85,6 +85,10 @@ def _precision_family(value: str) -> str:
     return value.casefold()
 
 
+# Qwen3-Embedding was trained with this before each question, and finds less without it.
+QWEN3_QUESTION = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
+
+
 class OllamaEmbedding:
     """Ollama `/api/embed` adapter used for the BGE-M3 P4 baseline."""
 
@@ -267,6 +271,9 @@ class OllamaEmbedding:
         return result
 
     def embed(self, text: str) -> list[float]:
+        """The vector of a question. Passages go through ``embed_many``."""
+        if "qwen3-embedding" in self.model.casefold():
+            text = QWEN3_QUESTION + text
         return self._embed([text])[0]
 
     def readiness(self) -> AdapterStatus:
