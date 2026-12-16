@@ -561,6 +561,22 @@ class AnsweringTests(FactCase):
                     evidence = app.retrieval.retrieve(self.QUESTION)
                     self.assertEqual(any(item.document_id == helios for item in evidence), reached)
 
+    def test_a_second_step_keeps_a_place_though_the_reranker_puts_it_last(self):
+        app = self.example()
+        for number in range(16):
+            self.upload(app, f"note-{number}.txt", f"Who does Ravi report to? Note {number} repeats the question.")
+        self.drain(app)
+
+        class ByTheWords:
+            def score(self, question, passages):
+                return [0.06 if "managed by Asha" in passage else 0.9 for passage in passages]
+        app.hybrid.reranker, app.hybrid.min_relevance = ByTheWords(), 0.05
+        evidence = app.retrieval.retrieve(self.QUESTION)
+        self.assertIn(self.teams, {item.document_id for item in evidence})
+        self.assertGreaterEqual(sum(item.excerpt.startswith("Who does Ravi") for item in evidence), 6)
+        app.hybrid.min_relevance = 0.07  # A passage too weak to count gets no place this way either.
+        self.assertNotIn(self.teams, {item.document_id for item in app.retrieval.retrieve(self.QUESTION)})
+
 
 class PrivacyTests(FactCase):
     def setUp(self):

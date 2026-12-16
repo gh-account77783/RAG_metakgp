@@ -114,7 +114,7 @@ Schema 4 adds a derived FTS5 lexical index in the same database. The opt-in
 source title/locator context in a separate Chroma path/collection. Markdown and Word
 passages group neighbouring paragraphs under their heading, up to `chunk_size`;
 PDF pages and CSV rows stay separate. BM25 and dense
-scores are blended before a local cross-encoder ranks at most 50 passages. Explicit
+scores are blended before a local cross-encoder ranks at most 50 different passages. Explicit
 references are collected across selected source versions; another filtered search
 selects relevant passages inside at most the configured number of target documents.
 Evidence retains its original passage and locator instead of an 800-character
@@ -128,7 +128,9 @@ names. SQLite is the record and holds the words; Chroma and Neo4j hold ids, vect
 and connections. Names are joined only when the embedding model scores them closer than
 any two plainly different names. At question time the five closest facts give
 the names to start from, without asking a model, and personalised PageRank scores the
-passages within two steps. Up to 15 join the 50 that are reranked. Every fact
+passages within two steps. Up to 15 are among the 50 that are reranked, and the graph's
+own order fills up to half of the places in the evidence, because a reranker puts the
+second step of a chain last. Every fact
 carries its document version, and SQLite decides what a caller may see whatever
 another store returns. Any failure leaves the other two searches as they are.
 

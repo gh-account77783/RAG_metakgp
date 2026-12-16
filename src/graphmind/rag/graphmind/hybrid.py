@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from itertools import zip_longest
+from itertools import chain, zip_longest
 
 from ...errors import EngineUnavailableError, EmbeddingMismatchError, ManifestUnavailableError, PublicationError, QueryBudgetError
 from ...sources import SourceService
@@ -22,6 +22,7 @@ from .reference_graph import GraphStore
 
 
 REVISION = "hybrid-context-v1"
+CANDIDATES = 50  # Different passages the reranker reads for one question.
 
 
 class HybridGraphMind:
@@ -45,9 +46,9 @@ class HybridGraphMind:
         return {"profile": "hybrid", "index_recipe": self.recipe().fingerprint,
                 "reranker": (self.reranker.identity() if hasattr(self.reranker, "identity")
                              else {"implementation": type(self.reranker).__name__}),
-                "candidate_limit": 50, "keyword_share": KEYWORD_SHARE, "min_relevance": self.min_relevance,
+                "candidate_limit": CANDIDATES, "keyword_share": KEYWORD_SHARE, "min_relevance": self.min_relevance,
                 "reference_hops": 1, "connections": self.connections is not None, "per_source_evidence_share": 0.5,
-                "query_recipe": "plain-question-continued-passages-v8"}
+                "query_recipe": "plain-question-shared-places-v9"}
 
     @staticmethod
     def _diverse(items, *, limit: int, key):
@@ -73,7 +74,7 @@ class HybridGraphMind:
         return chosen + spare[:limit - len(chosen)]
 
     def _continued(self, items: list[dict], cache: dict) -> list[dict]:
-        """Follow the best passages with the text that comes next, while there is room.
+        """Follow the best passages with the rest of their section, while there is room.
 
         A list or explanation often runs past the end of a passage, and its rest
         seldom repeats the words that were searched for.
@@ -85,11 +86,26 @@ class HybridGraphMind:
                 break
             passages = list(next(found for found in cache.values() if item["unit_id"] in found).values())
             position = next(place for place, found in enumerate(passages) if found["unit_id"] == item["unit_id"])
-            following = passages[position + 1:position + 2]
-            if following and self._passage_key(following[0]) not in taken:
-                taken.add(self._passage_key(following[0]))
-                result.insert(result.index(item) + 1, {**following[0], "score": item["score"]})
+            # A heading's own entry repeats the text that comes after it.
+            following = next((found for found in passages[position + 1:position + 3]
+                              if self._passage_key(found) != self._passage_key(item)), None)
+            if (following and self._section(following) == self._section(item)
+                    and self._passage_key(following) not in taken):
+                taken.add(self._passage_key(following))
+                result.insert(result.index(item) + 1, {**following, "score": item["score"]})
         return result
+
+    @staticmethod
+    def _section(item) -> str | None:
+        heading = re.search(r'(?:^heading|under) "(.+?)"(?=[,;]| line|$)', item["locator"])
+        return heading[1] if heading else None
+
+    def _distinct(self, items) -> list[dict]:
+        """Each passage once: a heading's entry and the text under it can be the same words."""
+        first: dict = {}
+        for item in items:
+            first.setdefault(self._passage_key(item), item)
+        return list(first.values())
 
     @staticmethod
     def _passage_key(item):
@@ -183,15 +199,15 @@ class HybridGraphMind:
             return opening[:500] if titled else document.display_name
         titles = {key: source_title(index) for key, index in heads.items()} if references else {}
         search_query = query + ("\nReferenced documents: " + "; ".join(titles.values()) if references else "")
-        lexical = self.lexical.search(search_query, index_ids=identifiers, limit=50)
+        lexical = self.lexical.search(search_query, index_ids=identifiers, limit=2 * CANDIDATES)
         versions = {index.source_version_id: key for key, index in heads.items()}
         use_facts = connected and self.connections is not None and self.connections.facts.any(set(versions))
         # The question is turned into a vector once, for both passages and facts.
         shared = {"query_vector": self.vector.embedding.embed(search_query)} if use_facts else {}
-        dense = [item for item in self.vector.search(self.installation_id, search_query, 50,
+        dense = [item for item in self.vector.search(self.installation_id, search_query, 2 * CANDIDATES,
                                                      active_version_ids=identifiers, **shared)
                  if item.score >= self.min_vector_score]
-        fused = blend_by_score(dense, lexical, limit=50)
+        fused = blend_by_score(dense, lexical, limit=4 * CANDIDATES)
 
         def load(wanted: list[str]) -> list[dict]:
             owners = self.lexical.owners(wanted, index_ids=identifiers)
@@ -217,23 +233,31 @@ class HybridGraphMind:
                 loaded.append(dict(cache[owner][identifier]))
             return loaded
 
-        records = load(fused)
+        loaded = load(fused)
+        records = self._distinct(loaded)[:CANDIDATES]
         known = ""
         if use_facts:
             scores = {item.chunk_id: item.score for item in dense}
             found = self.connections.find(query, shared["query_vector"], set(versions), {
-                item["origin_chunk_id"]: scores[item["unit_id"]] for item in records if item["unit_id"] in scores})
+                item["origin_chunk_id"]: scores[item["unit_id"]] for item in loaded if item["unit_id"] in scores})
             if found is not None:
                 known = "\nKnown facts: " + "; ".join(found.facts)
-                present = {item["origin_chunk_id"] for item in records}
-                chunks = self.indexes.metadata.active_chunks([item for item in found.passages if item not in present])
-                extra = {self._unit_id(versions[chunk.version_id], chunk_id): chunk_id
-                         for chunk_id, (chunk, _) in chunks.items() if chunk.version_id in versions}
+                chunks = self.indexes.metadata.active_chunks(found.passages)
+                present = {self._passage_key(item): item for item in records}
+                extra = []
+                for place, item in enumerate(load([
+                        self._unit_id(versions[chunks[key][0].version_id], key) for key in found.passages
+                        if key in chunks and chunks[key][0].version_id in versions])):
+                    known_item = present.get(self._passage_key(item))
+                    if known_item is None:
+                        extra.append({**item, "connections": found.chains.get(item["origin_chunk_id"], ()),
+                                      "connected": True, "graph_place": place})
+                    else:
+                        known_item.setdefault("graph_place", place)
                 # They take the last places, so the reranker still sees fifty at most.
-                records = records[:50 - len(extra)] + [
-                    {**item, "connections": found.chains.get(extra[item["unit_id"]], ()), "connected": True}
-                    for item in load([key for key, chunk_id in sorted(
-                        extra.items(), key=lambda pair: found.passages.index(pair[1]))])]
+                placed = [item for item in records if "graph_place" in item]
+                others = [item for item in records if "graph_place" not in item]
+                records = placed + others[:CANDIDATES - len(extra) - len(placed)] + extra
         if records:
             self.sources.assert_current(item["version"].version_id for item in records)
             passages = [f'{item["title"]}\n{item["document"].display_name}\n{item["locator"]}\n{item["text"]}'
@@ -284,6 +308,10 @@ class HybridGraphMind:
         cache = {}
         seeds = [item for item in self._pool(query, heads, cache, connected=use_graph)
                  if item["score"] >= self.min_relevance]
+        # The reranker judges each passage against the question alone, so it puts the second step of a chain
+        # last. The graph's order therefore fills every other place, for as long as it has passages.
+        by_graph = sorted((item for item in seeds if "graph_place" in item), key=lambda item: item["graph_place"])
+        seeds = self._distinct(item for item in chain(*zip_longest(seeds, by_graph)) if item is not None)
         chosen = self._diverse(seeds, limit=self.seed_limit, key=self._passage_key)
         if not chosen:
             return []
@@ -298,13 +326,15 @@ class HybridGraphMind:
         # ranked lists so both the reference origin and its target retain room.
         merged = [item for pair in zip_longest(chosen, linked) for item in pair if item is not None]
         merged = [item for item in merged if item["score"] >= self.min_relevance]
+        chosen = self._continued(self._diverse(merged, limit=self.max_evidence, key=self._passage_key), cache)
+        # Places still free go to the next best passages.
+        chosen = self._distinct([*chosen, *seeds])[:self.max_evidence]
         evidence = [
             Evidence(item["unit_id"], item["document"].document_id, item["version"].version_id,
                      item["document"].display_name, item["locator"], item["text"],
                      "graph" if item["unit_id"] in linked_ids else "connections" if item.get("connected") else "hybrid",
                      item["score"], item["title"], connections=tuple(item.get("connections", ())))
-            for item in self._continued(
-                self._diverse(merged, limit=self.max_evidence, key=self._passage_key), cache)]
+            for item in chosen]
         self.sources.assert_current({version for item in evidence for version in (
             item.version_id, *(step["version_id"] for step in item.connections))})
         return evidence

@@ -230,6 +230,52 @@ class HybridLifecycleTests(unittest.TestCase):
                 self.assertLessEqual(len(evidence), app.hybrid.max_evidence)
                 self.assertEqual(len({item.citation_id for item in evidence}), len(evidence))
 
+    def test_the_reranker_sees_fifty_different_passages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            notice = "Zephyr valve notice: turn the zephyr valve far and wait. " + "Then wait. " * 4  # On every page.
+            (root / "manual.md").write_text("\n\n".join([notice] * 30 + [
+                f"Rule {number}: the zephyr valve turns {number * 7} degrees. " + "Then wait. " * 4
+                for number in range(60)]), encoding="utf-8")
+
+            class Watching(FixtureReranker):
+                def score(self, question, passages):
+                    self.passages = passages
+                    return super().score(question, passages)
+            watching = Watching()
+            with self.application(root, reranker=watching, chunk_size=150) as app:
+                run_submission(app, root / "manual.md")
+                app.retrieval.retrieve("How far does the zephyr valve turn?")
+            self.assertEqual(len(watching.passages), 50)
+            self.assertEqual(len({passage.splitlines()[-1] for passage in watching.passages}), 50)
+
+    def test_an_unrelated_next_section_takes_no_place(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "guide.md").write_text("# Valves\n\nThe zephyr valve turns left. " + "Then wait. " * 10
+                                           + "\n\n# Canteen\n\nLunch is served at noon. " + "Bring a tray. " * 8, encoding="utf-8")
+
+            class Strict(FixtureReranker):
+                def score(self, question, passages):
+                    return [0.9 if "zephyr" in passage else 0.001 for passage in passages]
+            with self.application(root, reranker=Strict(), chunk_size=180) as app:
+                run_submission(app, root / "guide.md")
+                evidence = app.retrieval.retrieve("Which way does the zephyr valve turn?")
+            self.assertEqual(len(evidence), 1)
+            self.assertIn("turns left", evidence[0].excerpt)
+
+    def test_places_left_over_go_to_the_next_best_passages(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.application(root) as app:
+                for number in range(14):
+                    path = root / f"rule-{number}.txt"
+                    path.write_text(f"Zephyr valve rule {number}.", encoding="utf-8")
+                    run_submission(app, path)
+                evidence = app.retrieval.retrieve("What are the zephyr valve rules?")
+                self.assertEqual(len(evidence), app.hybrid.max_evidence)
+                self.assertEqual(len({item.document_id for item in evidence}), len(evidence))
+
     def test_shared_everyday_words_do_not_outrank_the_passage_that_answers(self):
         class ByMeaning(MemoryVectorStore):
             def search(self, installation_id, query, limit, *, active_version_ids=None):
