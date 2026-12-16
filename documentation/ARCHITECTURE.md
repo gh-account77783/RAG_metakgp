@@ -159,7 +159,9 @@ Run the retained Chroma 1.5.9 server with
 `chroma run --path "<private-chroma-directory>" --host 127.0.0.1 --port 18001`.
 That server alone owns vector persistence. Legacy and hybrid adapters share its
 loopback endpoint and use separate collection names. No public Chroma listener
-or hosted-store fallback is enabled.
+or hosted-store fallback is enabled. Embedded mode gives each collection a folder of
+its own, because Chroma 1.5.9 can lose its newest entries when one folder's collections
+are searched in turn; what an earlier version kept in one folder moves by itself.
 
 The thin adapter retains Chroma's HTTP protocol and caps every request at
 30 seconds, including client initialization. Chroma 1.5.9 otherwise creates its

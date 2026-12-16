@@ -149,8 +149,10 @@ def build_checker(settings: Settings) -> OpenAIProvider | None:
 
 def build_vector_store(settings: Settings, embedding: EmbeddingProvider, *, kind: str = "") -> ChromaVectorStore:
     """``kind`` is empty, or names what the collection holds: hybrid, facts or names."""
-    return ChromaVectorStore(str(settings.chroma_dir / "hybrid" if kind else settings.chroma_dir),
-        settings.collection_name + (f"_{kind}_v1" if kind else ""), embedding,
+    # Embedded Chroma can lose its newest entries when one folder's collections are searched in turn.
+    folder = "passages" if kind == "hybrid" else kind
+    return ChromaVectorStore(str(settings.chroma_dir / folder), settings.collection_name + (f"_{kind}_v1" if kind else ""),
+        embedding, earlier_path=str(settings.chroma_dir / "hybrid") if kind else None,
         host=settings.chroma_host if settings.chroma_mode == "http" else None, port=settings.chroma_port)
 
 

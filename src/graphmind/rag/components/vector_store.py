@@ -4,6 +4,7 @@ from __future__ import annotations
 import heapq
 import math
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Protocol
 
 from ...errors import DependencyUnavailableError, EmbeddingMismatchError, GraphMindError
@@ -97,8 +98,9 @@ class MemoryVectorStore:
 
 class ChromaVectorStore:
     def __init__(self, path: str, collection_name: str, embedding: EmbeddingProvider, *,
-                 host: str | None = None, port: int = 18001) -> None:
+                 host: str | None = None, port: int = 18001, earlier_path: str | None = None) -> None:
         self.path = path
+        self.earlier_path = earlier_path  # Where an earlier version kept this collection, beside others.
         self.collection_name = collection_name
         self.embedding = embedding
         self.host, self.port = host, port
@@ -138,6 +140,12 @@ class ChromaVectorStore:
                 raise EmbeddingMismatchError(
                     "Chroma collection embedding fingerprint is missing or does not match configuration"
                 )
+            if self.host is None and self.earlier_path is not None and Path(self.earlier_path).is_dir():
+                earlier = chromadb.PersistentClient(path=self.earlier_path)
+                try:
+                    self._move_in(earlier, collection)
+                finally:
+                    earlier.close()  # Or the next collection to move out could not be read whole.
             self._collection = collection
             return self._collection
         except GraphMindError:
@@ -148,6 +156,23 @@ class ChromaVectorStore:
             if self.host is not None:
                 self.close()
             raise DependencyUnavailableError("Chroma is unavailable") from exc
+
+    def _move_in(self, client, collection) -> None:
+        """Bring the vectors from the shared folder. Cut short, it starts again the next time."""
+        from chromadb.errors import NotFoundError
+        try:
+            earlier = client.get_collection(name=self.collection_name)
+        except NotFoundError:
+            return
+        if (earlier.metadata or {}).get("graphmind_embedding") != self.embedding.fingerprint:
+            raise EmbeddingMismatchError("Earlier Chroma collection was built with another embedding model")
+        total = earlier.count()
+        for start in range(0, total, 1000):
+            page = earlier.get(limit=1000, offset=start, include=["embeddings", "metadatas"])
+            collection.upsert(ids=page["ids"], embeddings=page["embeddings"], metadatas=page["metadatas"])
+        if collection.count() < total:
+            raise DependencyUnavailableError("Chroma did not keep every moved vector")
+        client.delete_collection(name=self.collection_name)
 
     def readiness(self) -> AdapterStatus:
         try:
