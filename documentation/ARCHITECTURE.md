@@ -218,6 +218,11 @@ authorities. Ingestion remains host-only. GraphMind factual quality, complete
 native services and final security/licensing/release qualification are separate
 from offline contract tests and individual model probes.
 
+When the passages are not enough, the answering model names up to three searches
+for what is missing, often a name only those passages gave. The same retriever
+runs them with the caller's own access, and the model answers again from both
+sets, at most twice (`rag/components/pipeline.py`).
+
 The answer provider sends request-local citation aliases (`E1`, `E2`, ...) for
 only the context that fits its budget. The local response schema enumerates
 those aliases; both local and hosted responses are validated and translated

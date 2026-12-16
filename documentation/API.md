@@ -72,7 +72,11 @@ A citation found only through connected facts also has `connections`: the facts
 that led to it, each with the document that states it.
 
 `outcome` is `insufficient_evidence` when your documents do not answer the
-question. Each sentence carries one label:
+question. Before saying so, the answering model may name what is missing, and
+GraphMind looks for it in the same documents, at most twice. An answer then takes
+up to three model calls and a little longer.
+
+Each sentence carries one label:
 
 | `support` | Meaning |
 | --- | --- |

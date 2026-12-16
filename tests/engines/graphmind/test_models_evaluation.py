@@ -305,7 +305,7 @@ class OllamaProviderTests(unittest.TestCase):
         )
         self.assertEqual(
             local_request["format"]["required"],
-            ["outcome", "sentences"],
+            ["outcome", "sentences", "searches"],
         )
         self.assertFalse(local_request["format"]["additionalProperties"])
         system_prompt = local_request["messages"][0]["content"]

@@ -143,6 +143,7 @@ class ProviderAnswer:
     answer: str
     citation_ids: tuple[str, ...] = ()
     sentences: tuple[AnswerSentence, ...] = ()
+    searches: tuple[str, ...] = ()  # What to look for when the evidence was not enough.
 
 
 @dataclass(frozen=True, slots=True)

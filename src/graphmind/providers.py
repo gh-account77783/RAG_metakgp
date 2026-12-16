@@ -46,6 +46,8 @@ BOUNDED_THINKING_PRESETS = frozenset({"gemma4:e2b", "gemma4:e4b", "qwen3:4b"})
 
 
 NOT_SUPPORTED = "I don't know based on the supplied evidence."
+MOST_SEARCHES = 3  # The model may ask for after one answer.
+LONGEST_SEARCH = 300  # Characters.
 
 
 def answer_schema(aliases: Sequence[str]) -> dict[str, Any]:
@@ -74,8 +76,9 @@ def answer_schema(aliases: Sequence[str]) -> dict[str, Any]:
                     "additionalProperties": False,
                 },
             },
+            "searches": {"type": "array", "items": {"type": "string"}, "maxItems": MOST_SEARCHES},
         },
-        "required": ["outcome", "sentences"],
+        "required": ["outcome", "sentences", "searches"],
         "additionalProperties": False,
     }
 
@@ -132,7 +135,7 @@ def _json_object(content: str) -> str:
 
 def _names(value: Any) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise TypeError("citation_ids must be a list of strings")
+        raise TypeError("This must be a list of strings")
     return tuple(value)
 
 
@@ -178,6 +181,9 @@ class GroundedProvider:
                 # Some models still return one answer with one list of citations.
                 answer, citations = str(payload["answer"]).strip(), _names(payload.get("citation_ids", []))
                 sentences = (AnswerSentence(answer, citations),) if answer else ()
+            searches = tuple(dict.fromkeys(
+                " ".join(item.split()) for item in _names(payload.get("searches", []))
+                if item.strip() and len(item) <= LONGEST_SEARCH))[:MOST_SEARCHES]
         except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
             raise ProviderResponseError("Answer provider returned invalid JSON") from exc
         if outcome is Outcome.ERROR:
@@ -185,7 +191,7 @@ class GroundedProvider:
         if outcome is Outcome.INSUFFICIENT_EVIDENCE:
             if citations:
                 raise ProviderResponseError("Answer provider returned an invalid outcome contract")
-            return ProviderAnswer(outcome, answer or NOT_SUPPORTED)
+            return ProviderAnswer(outcome, answer or NOT_SUPPORTED, searches=searches)
         if not answer:
             raise ProviderResponseError("Answer provider returned an empty answer")
         return ProviderAnswer(outcome, answer, citations, sentences)
@@ -275,7 +281,7 @@ class GroundedProvider:
             f"that exactly matches this schema: {json.dumps(schema, separators=(',', ':'))}. "
             "The outcome field is a control value and must be exactly answer or insufficient_evidence; "
             "never put the factual answer in outcome. A supported answer looks like "
-            '{"outcome":"answer","sentences":[{"text":"<one sentence>","citation_ids":["<supplied citation_id>"]}]}. '
+            '{"outcome":"answer","sentences":[{"text":"<one sentence>","citation_ids":["<supplied citation_id>"]}],"searches":[]}. '
             "Write one sentence per entry, concise and understandable on its own, without citation marks in "
             "the text. The first sentence must answer the question itself: say yes or no if that is what it "
             "asks, or name what it asks for. After it, add only the sentences needed to explain or qualify it. "
@@ -283,7 +289,10 @@ class GroundedProvider:
             "stated rule to the situation in the question. Every sentence needs the citation_ids of all the "
             "passages it rests on; leave out anything they do not state or clearly imply. Answer every part of "
             "the question the evidence covers. If the evidence does not answer the question, return "
-            '{"outcome":"insufficient_evidence","sentences":[]}.'
+            '{"outcome":"insufficient_evidence","sentences":[],"searches":["<search>"]}. The documents may still hold '
+            "what is missing, so write up to three short searches for it. Work out from the evidence as many steps of "
+            "the question as you can, and put the names you found into the search: asked where the director of a film "
+            "was born, when the evidence names the director, search for that person's birthplace, not for the film."
         )
         if images:
             system += (
@@ -299,7 +308,7 @@ class GroundedProvider:
         return ProviderAnswer(
             answer.outcome, answer.answer, tuple(citation_map[value] for value in answer.citation_ids),
             tuple(AnswerSentence(item.text, tuple(citation_map[value] for value in item.citation_ids))
-                  for item in answer.sentences))
+                  for item in answer.sentences), answer.searches)
 
     def check(self, claims: Sequence[tuple[str, Sequence[str]]], question: str) -> list[bool]:
         """Judge each claim from its own passages; the question explains it but is no source."""

@@ -5,6 +5,7 @@ import threading
 import time
 import uuid
 from dataclasses import replace
+from itertools import chain, zip_longest
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -19,10 +20,12 @@ from ...sources import SourceService
 from .checking import check_sentences
 from .citations import citations_for_answer
 from .contracts import (
-    AnswerSentence, Evidence, EvidenceRetriever, Outcome, QueryContext, QueryResult, Support,
+    AnswerSentence, Evidence, EvidenceRetriever, Outcome, ProviderAnswer, QueryContext, QueryResult, Support,
 )
 
 NO_ANSWER = "I don't know based on the provided knowledge set."
+MORE_LOOKS = 2  # How often the model may have what is missing looked for before it answers that it does not know.
+MOST_NEW = 12  # Passages added by one look.
 
 
 class AnswerService:
@@ -87,7 +90,8 @@ class AnswerService:
         provider_calls_before: int,
         cancel_event: threading.Event | None,
         remove_unsupported: bool = False,
-    ) -> QueryResult:
+        context: QueryContext | None = None,
+    ) -> tuple[QueryResult, tuple[Evidence, ...]]:
         if cancel_event is not None and cancel_event.is_set():
             raise QueryCancelledError("Query was cancelled")
         if not evidence:
@@ -102,13 +106,8 @@ class AnswerService:
                     "provider_calls": 0,
                     "duration_ms": round((time.perf_counter() - started) * 1000, 3),
                 },
-            )
-        if cancel_event is not None and cancel_event.is_set():
-            raise QueryCancelledError("Query was cancelled")
-        self.sources.assert_current(item.version_id for item in evidence)
-        answer = self.provider.answer(question, evidence)
-        if cancel_event is not None and cancel_event.is_set():
-            raise QueryCancelledError("Query was cancelled")
+            ), ()
+        answer, evidence = self._look_until_answered(question, tuple(evidence), context, cancel_event)
         citations = citations_for_answer(answer, evidence)
         sentences = answer.sentences
         if not sentences and answer.outcome is Outcome.ANSWER:
@@ -147,7 +146,37 @@ class AnswerService:
                 "provider_calls": max(0, provider_calls_after - provider_calls_before),
                 "duration_ms": round((time.perf_counter() - started) * 1000, 3),
             },
-        )
+        ), evidence
+
+    def _look_until_answered(self, question: str, evidence: tuple[Evidence, ...], context: QueryContext | None,
+                             cancel_event: threading.Event | None) -> tuple[ProviderAnswer, tuple[Evidence, ...]]:
+        """Answer, and when the passages are not enough, look for what the model says is missing.
+
+        The second step of a question is often a name that only the first passages
+        give, so no search of the question itself can find it.
+        """
+        asked = {question}
+        for look in range(MORE_LOOKS + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise QueryCancelledError("Query was cancelled")
+            self.sources.assert_current(item.version_id for item in evidence)
+            answer = self.provider.answer(question, evidence)
+            searches = [item for item in answer.searches if item not in asked]
+            if answer.outcome is Outcome.ANSWER or look == MORE_LOOKS or not searches:
+                break
+            asked.update(searches)
+            # The same search for the same reader, so nothing new becomes readable this way.
+            found = [self._retrieve(item, context, cancel_event) for item in searches]
+            known = {item.citation_id for item in evidence}
+            new = {item.citation_id: item for item in chain(*zip_longest(*found))
+                   if item is not None and item.citation_id not in known}
+            if not new:
+                break
+            # Side by side, so that a long text cut short loses the weakest of both.
+            evidence = tuple(item for item in chain(*zip_longest(evidence, list(new.values())[:MOST_NEW])) if item is not None)
+        if cancel_event is not None and cancel_event.is_set():
+            raise QueryCancelledError("Query was cancelled")
+        return answer, evidence
 
     def _select(self, question: str, context: QueryContext | None,
                 cancel_event: threading.Event | None = None) -> list[Evidence]:
@@ -254,7 +283,7 @@ class AnswerService:
             if cancel_event is not None and cancel_event.is_set():
                 raise QueryCancelledError("Query was cancelled")
             evidence = tuple(self._retrieve(question, context, cancel_event))
-            result = self._answer_with_evidence(
+            result, evidence = self._answer_with_evidence(
                 question,
                 evidence,
                 request_id,
@@ -262,6 +291,7 @@ class AnswerService:
                 provider_calls_before,
                 cancel_event,
                 remove_unsupported,
+                context,
             )
             return result, evidence
         except RetryableQueryError:
