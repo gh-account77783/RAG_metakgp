@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 import hashlib
+from itertools import combinations
 import json
 import logging
+import math
 import re
 import sqlite3
 from typing import Any, Protocol
@@ -21,6 +24,7 @@ from ...errors import GraphMindError, JobLeaseError, ProviderResponseError
 from ...http_client import HttpStatusError
 from ...metadata import MetadataStore, utc_after, utc_now
 from ..components.contracts import Chunk, Job, JobStatus
+from ..components.embeddings import cosine_similarity
 from ..components.vector_store import VectorStore
 from .reference_graph import GraphStore
 
@@ -32,6 +36,14 @@ LONGEST_NAME, LONGEST_RELATION = 120, 160
 PASSAGES_A_STEP = 4  # Small, so that an upload never waits long behind it.
 RETRY_SECONDS = 300  # After the model or a store was unavailable.
 NAMES = "names"  # Names belong to no single file, so they share one owner in the vector store.
+# Made up, and all different, though some look much alike.
+DIFFERENT_NAMES = (
+    "Asha Rao", "Ravi Sen", "Meera Iyer", "Tom Becker", "Lucy Hart", "Omar Haddad", "Priya Nair", "Daniel Cho",
+    "Elena Petrova", "Jonas Lind", "Asha Sen", "Ravi Rao", "Thomas Beck", "Payments team", "Design team", "Harbour Office",
+    "Post Office", "Northwind Ltd", "Southgate Ltd", "Orion Project", "Apollo Project", "The Blue Lantern",
+    "The Red Lantern", "A Quiet River", "Night Train", "Kolkata", "Madrid", "Oslo", "France", "Norway", "Kenya",
+    "actor", "film director", "composer", "Ministry of Health", "Ministry of Finance", "University of Leeds",
+    "University of Porto", "St. Mary's School", "St. John's School", "River Tarn", "Lake Orrin")
 
 INSTRUCTIONS = (
     "You read one passage from a document and list the facts it states. First list the names in it: people, "
@@ -142,11 +154,20 @@ class FactGraph:
     """Builds and removes facts. ``model`` is None while no model is configured: nothing new is built."""
 
     def __init__(self, metadata: MetadataStore, fact_vector: VectorStore, name_vector: VectorStore,
-                 graph: GraphStore, installation_id: str, model: FactModel | None = None, *,
-                 same_name: float = 0.8) -> None:
+                 graph: GraphStore, installation_id: str, model: FactModel | None = None) -> None:
         self.metadata, self.graph, self.installation_id = metadata, graph, installation_id
         self.fact_vector, self.name_vector, self.model = fact_vector, name_vector, model
-        self.same_name = same_name  # How alike two spellings must be to count as one name.
+
+    @cached_property
+    def same_name(self) -> float:
+        """How alike two spellings must be to count as one name.
+
+        Each embedding model scores on its own scale, so ask it how alike it
+        finds names that are plainly different, and expect more than that.
+        """
+        vectors = [[value / (math.hypot(*vector) or 1.0) for value in vector]
+                   for vector in self.name_vector.embedding.embed_many(DIFFERENT_NAMES)]
+        return max(0.8, *(cosine_similarity(one, other) for one, other in combinations(vectors, 2)))
 
     def name_id(self, name: str) -> str:
         return hashlib.sha256(f"{self.installation_id}\0name\0{name_key(name)}".encode()).hexdigest()
@@ -316,7 +337,7 @@ class FactGraph:
         keys = [key for key, name in new.items() if len(name_key(name).replace(" ", "")) > 2]
         near = self.name_vector.nearest(self.installation_id, keys, 10) if keys else {}
         pairs = {(key, hit.chunk_id): hit.score for key, hits in near.items() for hit in hits
-                 if hit.score >= self.same_name}
+                 if hit.score > self.same_name}
         wanted = {other for _, other in pairs} - set(new)
         with self.metadata.connection() as connection:
             text = dict(new)

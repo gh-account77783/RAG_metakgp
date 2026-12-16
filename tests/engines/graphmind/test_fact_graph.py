@@ -37,6 +37,13 @@ class StandIn:
         return [fact for text, facts in self.known.items() if text in chunk.text for fact in facts]
 
 
+class Crowded(HashEmbedding):
+    """Like a model that finds even unrelated names quite alike: about 0.9."""
+
+    def embed(self, text):
+        return [0.1 ** 0.5 * value for value in super().embed(text)] + [0.9 ** 0.5]
+
+
 class KeepsTheOrder:
     min_relevance = 0.0
 
@@ -59,7 +66,7 @@ class FactCase(unittest.TestCase):
         self.model = StandIn()
 
     def start(self, **options):
-        embedding = HashEmbedding(256)
+        embedding = options.pop("embedding", None) or HashEmbedding(256)
         settings = make_settings(self.root, retrieval_profile="hybrid", reranker_dir=str(self.root / "unused"),
                                  embedding_dimension=256, chunk_size=options.pop("chunk_size", 180),
                                  graph_search=options.pop("graph_search", True))
@@ -520,6 +527,39 @@ class AnsweringTests(FactCase):
             self.drain(app)
         self.hide(app, teams)
         self.assertTrue([item for item in app.retrieval.retrieve(self.QUESTION) if item.document_id == teams])
+
+
+    def test_names_are_joined_by_what_the_embedding_model_calls_alike(self):
+        text = "Asha Iyer met Omar Haddad. Iyer Asha left Lima."
+        self.model.known = {text: [("Asha Iyer", "met", "Omar Haddad"), ("Iyer Asha", "left", "Lima")]}
+        app = self.start(embedding=Crowded(256))
+        self.upload(app, "minutes.txt", text)
+        self.drain(app)
+        names = {name: app.facts.name_id(name) for name in ("Asha Iyer", "Iyer Asha", "Omar Haddad", "Lima")}
+        self.assertEqual({(one, other) for one, other, _ in app.graph.alike(app.installation_id, list(names.values()))},
+                         {(names["Asha Iyer"], names["Iyer Asha"]), (names["Iyer Asha"], names["Asha Iyer"])})
+
+    def test_a_model_that_tells_names_apart_keeps_the_usual_limit(self):
+        self.assertEqual(self.start().facts.same_name, 0.8)
+
+    def test_a_weak_link_stored_earlier_no_longer_misleads(self):
+        self.model.known = {PEOPLE: [("Ravi", "works on", "Payments team")],
+                            "Helios is managed by Asha.": [("Helios", "is managed by", "Asha")]}
+        app = self.start(embedding=Crowded(256))
+        self.upload(app, "people.txt", PEOPLE)
+        helios = self.upload(app, "helios.txt", "Helios is managed by Asha.")
+        self.drain(app)
+        self.hide(app, helios)
+        pair = app.facts.name_id("Payments team"), app.facts.name_id("Helios")
+        search, hidden = app.facts.fact_vector.search, app.indexes.ready(helios, "graphmind").source_version_id
+        with patch.object(app.facts.fact_vector, "search", side_effect=lambda *args, **options: search(
+                *args, **{**options, "active_version_ids": set(options["active_version_ids"]) - {hidden}})):
+            for score, reached in ((0.9, False), (0.999, True)):
+                with self.subTest(score=score), patch.object(
+                        app.graph, "alike", side_effect=lambda _, ids: [(one, other, score) for one, other in (pair, pair[::-1])
+                                                                        if one in ids]):
+                    evidence = app.retrieval.retrieve(self.QUESTION)
+                    self.assertEqual(any(item.document_id == helios for item in evidence), reached)
 
 
 class PrivacyTests(FactCase):

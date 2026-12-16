@@ -86,7 +86,7 @@ class ConnectionSearch:
         linked: dict[tuple[str, str], str] = {}  # (passage, name id) -> the name a link in it gives.
         frontier = list(seen)
         for _ in range(HOPS):
-            spelled = self.graph.alike(installation, frontier)
+            spelled = [pair for pair in self.graph.alike(installation, frontier) if pair[2] > self.facts.same_name]
             alike.update({(one, other): score for one, other, score in spelled})
             around = [*frontier, *(other for _, other, _ in spelled)]
             rows = self.graph.connected(installation, around, active_version_ids=version_ids, limit=MOST_LINKS)
