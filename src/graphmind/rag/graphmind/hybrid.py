@@ -6,7 +6,7 @@ import hashlib
 import json
 import math
 import re
-from itertools import chain, zip_longest
+from itertools import zip_longest
 
 from ...errors import EngineUnavailableError, EmbeddingMismatchError, ManifestUnavailableError, PublicationError, QueryBudgetError
 from ...sources import SourceService
@@ -23,6 +23,7 @@ from .reference_graph import GraphStore
 
 REVISION = "hybrid-context-v1"
 CANDIDATES = 50  # Different passages the reranker reads for one question.
+RANK_OFFSET = 5  # The smaller it is, the more the first places of each order count.
 
 
 class HybridGraphMind:
@@ -48,7 +49,7 @@ class HybridGraphMind:
                              else {"implementation": type(self.reranker).__name__}),
                 "candidate_limit": CANDIDATES, "keyword_share": KEYWORD_SHARE, "min_relevance": self.min_relevance,
                 "reference_hops": 1, "connections": self.connections is not None, "per_source_evidence_share": 0.5,
-                "query_recipe": "plain-question-shared-places-v9"}
+                "query_recipe": "plain-question-added-ranks-v10"}
 
     @staticmethod
     def _diverse(items, *, limit: int, key):
@@ -308,10 +309,15 @@ class HybridGraphMind:
         cache = {}
         seeds = [item for item in self._pool(query, heads, cache, connected=use_graph)
                  if item["score"] >= self.min_relevance]
-        # The reranker judges each passage against the question alone, so it puts the second step of a chain
-        # last. The graph's order therefore fills every other place, for as long as it has passages.
+        # The reranker puts the second step of a chain last, because it says little about the question itself.
+        # So both orders count: a passage gains by its place in each.
         by_graph = sorted((item for item in seeds if "graph_place" in item), key=lambda item: item["graph_place"])
-        seeds = self._distinct(item for item in chain(*zip_longest(seeds, by_graph)) if item is not None)
+        gained: dict = {}
+        for order in (seeds, by_graph):
+            for place, item in enumerate(self._distinct(order)):
+                key = self._passage_key(item)
+                gained[key] = gained.get(key, 0.0) + 1 / (RANK_OFFSET + place)
+        seeds = sorted(self._distinct(seeds), key=lambda item: -gained[self._passage_key(item)])
         chosen = self._diverse(seeds, limit=self.seed_limit, key=self._passage_key)
         if not chosen:
             return []

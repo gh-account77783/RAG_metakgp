@@ -1,21 +1,31 @@
 """Find passages through connected facts, after HippoRAG 2 (arXiv:2502.14802).
 
-The facts closest to the question give the names to start from. Personalised
-PageRank over the connections then scores the passages that state them.
+The facts closest to the question, and the closest ones about each name in it,
+give the names to start from. Personalised PageRank over the connections then scores the passages that state them.
 """
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import logging
+import re
+import unicodedata
 
 import numpy as np
 
-from .facts import Fact, FactGraph
+from .facts import Fact, FactGraph, name_key
 
 log = logging.getLogger(__name__)
 
-FIRST_FACTS = 5  # Closest to the question. The reranker, not a model, drops what turns out not to help.
+NEAR_FACTS = 200  # Read by how close they are to the question. The search starts from very few of them:
+FIRST_FACTS = 3  # the closest ones,
+FACTS_A_NAME = 2  # and so many for each name in the question, as one name's facts can be closer than all others'.
+MOST_FOR_NAMES = 8  # More places to start lead to more passages that have nothing to do with the question.
+# A band or a film can be called Who or It, but a question seldom means them.
+QUESTION_WORDS = frozenset(
+    "who whom whose what when where which why how is are was were did do does in on at of the a an and or to for by "
+    "from with has have had can name after before during that this it its he she they".split())
 HOPS = 2
 MOST_LINKS = 2000  # Read from the graph in each hop, so that a large library stays fast.
 DAMPING = 0.5
@@ -71,10 +81,11 @@ class ConnectionSearch:
 
     def _find(self, question, vector, version_ids, similar) -> Connections | None:
         installation = self.facts.installation_id
-        hits = self.facts.fact_vector.search(installation, question, FIRST_FACTS,
+        hits = self.facts.fact_vector.search(installation, question, NEAR_FACTS,
                                              active_version_ids=version_ids, query_vector=vector)
         known = self.facts.visible([hit.chunk_id for hit in hits], version_ids)
-        first = [(known[hit.chunk_id], hit.score) for hit in hits if hit.chunk_id in known and hit.score > 0]
+        first = self._starts(question, [
+            (known[hit.chunk_id], hit.score) for hit in hits if hit.chunk_id in known and hit.score > 0])
         if not first:
             return None
 
@@ -134,6 +145,24 @@ class ConnectionSearch:
         chains = self._chains(ranked, [fact for fact, _ in first], facts, alike, ends,
                               self._link_steps(linked, facts, ends))
         return Connections(tuple(fact.sentence for fact, _ in first), tuple(ranked), chains)
+
+    @staticmethod
+    def _starts(question: str, near: list[tuple[Fact, float]]) -> list[tuple[Fact, float]]:
+        """The closest facts, then the closest about each name in the question that has too few of them."""
+        asked = f" {' '.join(re.findall(r'[^\W_]+', unicodedata.normalize('NFKC', question).casefold()))} "
+
+        def names(fact: Fact) -> set[str]:  # Written in small letters, it is an everyday word such as film.
+            return {key for name in (fact.subject, fact.object) if not name.islower()
+                    and (key := name_key(name)) not in QUESTION_WORDS and f" {key} " in asked}
+        chosen = near[:FIRST_FACTS]
+        count = Counter(name for fact, _ in chosen for name in names(fact))
+        for fact, score in near[FIRST_FACTS:]:
+            if len(chosen) == FIRST_FACTS + MOST_FOR_NAMES:
+                break
+            if any(count[name] < FACTS_A_NAME for name in names(fact)):
+                chosen.append((fact, score))
+                count.update(names(fact))
+        return chosen
 
     @staticmethod
     def _link_steps(linked, facts, ends) -> list[tuple[str, str, Fact]]:

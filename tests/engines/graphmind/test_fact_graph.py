@@ -499,6 +499,41 @@ class AnsweringTests(FactCase):
         self.assertTrue([item for item in evidence if item.document_id == self.teams])
         self.assertIn("Ravi works on Payments team", app.hybrid.reranker.questions[-1])
 
+    def starts(self, question, facts):
+        """The facts a question starts from, when the store calls them close in this order."""
+        text = " ".join(f"{one} {how} {other}." for one, how, other in facts)
+        self.model = StandIn({text: facts})
+        app = self.start(chunk_size=2000)
+        self.upload(app, "films.txt", text)
+        self.drain(app)
+        by_text = {f"{row[1]} {row[2]} {row[3]}": row[0] for row in self.rows(
+            app, "SELECT fact_id, subject, relation, object FROM facts")}
+        hits = [SearchHit(by_text[" ".join(fact)], 1 - place / 100) for place, fact in enumerate(facts)]
+        versions = {row[0] for row in self.rows(app, "SELECT version_id FROM facts")}
+        with patch.object(app.facts.fact_vector, "search", return_value=hits):
+            return app.hybrid.connections.find(question, [0.0] * 256, versions, {}).facts
+
+    def test_every_name_in_the_question_gives_a_start(self):
+        dust = [("Dust", "stars", f"Actor {number}") for number in range(5)]
+        found = self.starts("Who is older, the director of Dust or of Night Train?",
+                            [*dust, ("Night Train", "was directed by", "Ravi Sen"), ("Night Train", "opened in", "Oslo"),
+                             ("Night Train", "won", "Golden Reel")])
+        # The three closest, then two for the name those leave out.
+        self.assertEqual(found, ("Dust stars Actor 0", "Dust stars Actor 1", "Dust stars Actor 2",
+                                 "Night Train was directed by Ravi Sen", "Night Train opened in Oslo"))
+
+    def test_everyday_words_give_no_start(self):
+        general = [("Asha", "met", f"Guest {number}") for number in range(3)]
+        found = self.starts("Who wrote the report about the film?",
+                            [*general, ("Ravi", "likes", "film"), ("The Who", "played in", "Leeds")])
+        self.assertEqual(found, tuple(" ".join(fact) for fact in general))
+
+    def test_a_question_full_of_names_still_starts_from_few_facts(self):
+        facts = [("Asha", "met", f"Guest {number}") for number in range(3)]
+        facts += [(f"City{number}", "lies near", f"Lake {side}{number}") for number in range(8) for side in "AB"]
+        found = self.starts("Compare " + ", ".join(f"City{number}" for number in range(8)), facts)
+        self.assertEqual(len(found), 11)
+
     def test_any_store_failing_costs_only_the_graph(self):
         app = self.example()
         for owner, method in ((app.graph, "connected"), (app.facts.fact_vector, "search")):
@@ -560,6 +595,19 @@ class AnsweringTests(FactCase):
                                                                         if one in ids]):
                     evidence = app.retrieval.retrieve(self.QUESTION)
                     self.assertEqual(any(item.document_id == helios for item in evidence), reached)
+
+    def test_a_passage_both_orders_like_comes_before_one_that_only_one_likes(self):
+        app = self.example()
+        pool = app.hybrid._pool
+
+        def ranked(*args, **options):  # The reranker's order is a, b, c and the graph's is b, d.
+            item = {key: value for key, value in pool(*args, **options)[0].items() if key != "graph_place"}
+            return [{**item, "unit_id": name, "text": name, "score": 0.9 - place / 10,
+                     **({"graph_place": graph} if graph is not None else {})}
+                    for place, (name, graph) in enumerate((("a", None), ("b", 0), ("c", None), ("d", 1)))]
+        with patch.object(app.hybrid, "_pool", side_effect=ranked), \
+                patch.object(app.hybrid, "_continued", side_effect=lambda items, cache: items):
+            self.assertEqual([item.excerpt for item in app.retrieval.retrieve(self.QUESTION)], ["b", "d", "a", "c"])
 
     def test_a_second_step_keeps_a_place_though_the_reranker_puts_it_last(self):
         app = self.example()

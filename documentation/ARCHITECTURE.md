@@ -126,11 +126,11 @@ The worker reads a few passages in each `build_facts` job, so an upload never
 waits long behind it. A fact is kept only if its passage contains both of its
 names. SQLite is the record and holds the words; Chroma and Neo4j hold ids, vectors
 and connections. Names are joined only when the embedding model scores them closer than
-any two plainly different names. At question time the five closest facts give
-the names to start from, without asking a model, and personalised PageRank scores the
-passages within two steps. Up to 15 are among the 50 that are reranked, and the graph's
-own order fills up to half of the places in the evidence, because a reranker puts the
-second step of a chain last. Every fact
+any two plainly different names. At question time the three closest facts, and the
+two closest about each name in the question, give the names to start from, without asking a model, and personalised PageRank scores the
+passages within two steps. Up to 15 are among the 50 that are reranked. A passage's
+places in the reranker's order and in the graph's are then added up, because a
+reranker alone puts the second step of a chain last. Every fact
 carries its document version, and SQLite decides what a caller may see whatever
 another store returns. Any failure leaves the other two searches as they are.
 
