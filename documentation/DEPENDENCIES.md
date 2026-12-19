@@ -30,7 +30,7 @@ Supported interpreter baseline is CPython 3.13 (`>=3.13,<3.14`), deliberately
 narrowed from the unqualified >=3.11 claim. This does not claim native OS service
 support. Offline CI now installs under the snapshot on Ubuntu/Windows and runs
 clean built-wheel verification. Exact commit `587140a` passed both OS jobs and
-secret scan in [CI39461334545](https://github.com/gh-account77783/RAG_metakgp/actions/runs/39461334545).
+secret scan in [CI39461334545](https://github.com/gh-account77783/rag-developer-kit/actions/runs/39461334545).
 This is not native service/reboot or release qualification. Node is a frontend
 build/test prerequisite, not a production application runtime dependency.
 

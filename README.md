@@ -36,8 +36,8 @@ You need Linux, or Windows 11 with Ubuntu; about 8 GB of free memory; and:
   memory and preferably an NVIDIA graphics card, a model on your own computer.
 
 ```sh
-git clone https://github.com/gh-account77783/RAG_metakgp.git ~/graphmind-source
-cd ~/graphmind-source
+git clone https://github.com/gh-account77783/rag-developer-kit.git ~/rag-developer-kit
+cd ~/rag-developer-kit
 ./setup.sh
 ```
 
@@ -94,7 +94,7 @@ As of 2026-10-21, the agreed P5/P6 functional end-to-end checkpoint and bounded
 native identity-component feasibility on Windows 11 and Windows Server 2025
 are complete. Recorded tests cover two readers, local/hosted modes, browser,
 Claude Code and an independent MCP SDK client. The later structural refactor
-`7216c21` passed [Windows/Ubuntu offline and outside-checkout package CI](https://github.com/gh-account77783/RAG_metakgp/actions/runs/39586921046)
+`7216c21` passed [Windows/Ubuntu offline and outside-checkout package CI](https://github.com/gh-account77783/rag-developer-kit/actions/runs/39586921046)
 plus secret scanning; its source and installed-wheel suites passed 149 tests
 with no skips. That refactor added no new live-model or native-service acceptance.
 Optional real-stores CI was skipped on push, not counted as acceptance.
@@ -102,7 +102,7 @@ Optional real-stores CI was skipped on push, not counted as acceptance.
 On 2026-10-26 a bounded Linux Docker smoke passed for one one-page PDF and one
 question per engine (details in the [Docker guide](deploy/docker/README.md)).
 Later session/CSRF fixes for long reader requests passed
-[Windows/Ubuntu offline CI and secret scanning](https://github.com/gh-account77783/RAG_metakgp/actions/runs/40317587099)
+[Windows/Ubuntu offline CI and secret scanning](https://github.com/gh-account77783/rag-developer-kit/actions/runs/40317587099)
 at `3deb9a9`; real-stores CI was skipped. Public browser/MCP/mail acceptance
 on a frozen candidate has not been completed.
 
