@@ -230,6 +230,46 @@ class HybridLifecycleTests(unittest.TestCase):
                 self.assertLessEqual(len(evidence), app.hybrid.max_evidence)
                 self.assertEqual(len({item.citation_id for item in evidence}), len(evidence))
 
+    def long_row(self, root):
+        rows = ["id,text", "a1,Bread is baked daily in the harbour canteen.",
+                "a2," + " ".join(["The ferry rules begin here."] + [f"Rule {number} keeps the deck clear." for number in range(8)]
+                                 + ["The zephyr valve must be closed before departure."]
+                                 + [f"Rule {number} keeps the ramp dry." for number in range(8, 16)]
+                                 + ["The ferry rules end here."]),
+                "a3,Lunch is served at noon in the canteen."]
+        (root / "rules.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+        class Strict(FixtureReranker):
+            def score(self, question, passages):
+                return [0.9 if "zephyr" in passage else 0.001 for passage in passages]
+        return Strict()
+
+    def test_a_cut_passage_arrives_whole_and_in_order(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.application(root, reranker=self.long_row(root), chunk_size=180) as app:
+                run_submission(app, root / "rules.csv")
+                evidence = app.retrieval.retrieve("When must the zephyr valve be closed?")
+            parts = [item.locator for item in evidence]
+            self.assertGreater(len(parts), 2)
+            self.assertEqual(parts, sorted(parts, key=lambda locator: int(locator.rsplit("part ", 1)[1])))
+            self.assertTrue(all(locator.startswith("row 3") for locator in parts))
+            text = " ".join(item.excerpt for item in evidence)
+            self.assertIn("rules begin here", text)
+            self.assertIn("rules end here", text)
+            self.assertNotIn("Lunch", text)
+
+    def test_a_cut_passage_is_completed_only_while_it_fits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.application(root, reranker=self.long_row(root), chunk_size=180) as app:
+                run_submission(app, root / "rules.csv")
+                app.hybrid.max_evidence_chars = 300
+                evidence = app.retrieval.retrieve("When must the zephyr valve be closed?")
+            text = " ".join(item.excerpt for item in evidence)
+            self.assertIn("zephyr valve", text)
+            self.assertNotIn("rules begin here", text)
+
     def test_the_reranker_sees_fifty_different_passages(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

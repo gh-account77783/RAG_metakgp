@@ -30,7 +30,8 @@ class HybridGraphMind:
     def __init__(self, indexes: IndexRepository, sources: SourceService, artifacts: DerivedArtifactStore,
                  vector: VectorStore, graph: GraphStore, installation_id: str, reranker, *,
                  max_evidence: int = 12, max_question_chars: int = 2000, min_relevance: float = 0.05,
-                 min_vector_score: float = 0.02, seed_limit: int = 10, graph_limit: int = 8):
+                 min_vector_score: float = 0.02, seed_limit: int = 10, graph_limit: int = 8,
+                 max_evidence_chars: int = 24_000):
         self.indexes, self.sources, self.artifacts = indexes, sources, artifacts
         self.vector, self.graph, self.installation_id = vector, graph, installation_id
         self.reranker = reranker
@@ -39,6 +40,7 @@ class HybridGraphMind:
         self.lexical = LexicalIndex(indexes)
         self.connections: ConnectionSearch | None = None
         self.max_evidence, self.max_question_chars = max_evidence, max_question_chars
+        self.max_evidence_chars = max_evidence_chars
         self.min_relevance = min_relevance
         self.seed_limit, self.graph_limit, self.graph_scope = seed_limit, graph_limit, "document"
         self.min_vector_score = min_vector_score
@@ -49,7 +51,7 @@ class HybridGraphMind:
                              else {"implementation": type(self.reranker).__name__}),
                 "candidate_limit": CANDIDATES, "keyword_share": KEYWORD_SHARE, "min_relevance": self.min_relevance,
                 "reference_hops": 1, "connections": self.connections is not None, "per_source_evidence_share": 0.5,
-                "query_recipe": "plain-question-added-ranks-v10"}
+                "query_recipe": "plain-question-added-ranks-v10", "cut_passages": "completed-v1"}
 
     @staticmethod
     def _diverse(items, *, limit: int, key):
@@ -95,6 +97,45 @@ class HybridGraphMind:
                 taken.add(self._passage_key(following))
                 result.insert(result.index(item) + 1, {**following, "score": item["score"]})
         return result
+
+    def _completed(self, items: list[dict], cache: dict) -> list[dict]:
+        """Bring the other pieces of a passage that was cut, in order, while the answer still has room.
+
+        A long row or section is cut into pieces, and the question often matches only one of them.
+        """
+        room = self.max_evidence_chars - sum(len(item["text"]) for item in items)
+        result, taken = list(items), {self._passage_key(item) for item in items}
+        for item in items:
+            place = self._part(item)
+            if place is None:
+                continue
+            passages = next(found for found in cache.values() if item["unit_id"] in found).values()
+            pieces: dict[int, dict] = {}
+            for found in passages:
+                part = self._part(found)
+                if part and part[0] == place[0] and part[1] not in pieces:
+                    pieces[part[1]] = found
+            missing = [found for _, found in sorted(pieces.items()) if self._passage_key(found) not in taken]
+            size = sum(len(found["text"]) for found in missing)
+            if not missing or size > room:
+                continue
+            room -= size
+            taken.update(self._passage_key(found) for found in missing)
+            # The whole passage stands where its best piece stood, its pieces in their own order.
+            present = {self._passage_key(found): found for found in result}
+            whole = [present.get(self._passage_key(found)) or {**found, "score": item["score"]}
+                     for _, found in sorted(pieces.items())]
+            at = result.index(item)
+            keys = {self._passage_key(found) for found in whole}
+            result = ([found for found in result[:at] if self._passage_key(found) not in keys] + whole
+                      + [found for found in result[at:] if self._passage_key(found) not in keys])
+        return result
+
+    @staticmethod
+    def _part(item) -> tuple[str, int] | None:
+        """Where a piece of a cut passage belongs: the passage's own place, and the piece's number."""
+        found = re.fullmatch(r"(.+), part (\d+)", item["locator"].rsplit("; ", 1)[-1])
+        return (found[1], int(found[2])) if found else None
 
     @staticmethod
     def _section(item) -> str | None:
@@ -335,6 +376,7 @@ class HybridGraphMind:
         chosen = self._continued(self._diverse(merged, limit=self.max_evidence, key=self._passage_key), cache)
         # Places still free go to the next best passages.
         chosen = self._distinct([*chosen, *seeds])[:self.max_evidence]
+        chosen = self._completed(chosen, cache)
         evidence = [
             Evidence(item["unit_id"], item["document"].document_id, item["version"].version_id,
                      item["document"].display_name, item["locator"], item["text"],

@@ -216,7 +216,8 @@ class GraphMindApplication:
                 reranker or build_reranker(settings, self.inference),
                 max_evidence=settings.retrieval_max_evidence, max_question_chars=settings.max_question_chars,
                 min_vector_score=settings.retrieval_min_vector_score,
-                seed_limit=settings.retrieval_seed_limit, graph_limit=settings.retrieval_graph_limit)
+                seed_limit=settings.retrieval_seed_limit, graph_limit=settings.retrieval_graph_limit,
+                max_evidence_chars=settings.answer_max_context_chars)
             self.facts = FactGraph(
                 self.metadata, fact_vector or build_vector_store(settings, self.embedding, kind="facts"),
                 name_vector or build_vector_store(settings, self.embedding, kind="names"),
