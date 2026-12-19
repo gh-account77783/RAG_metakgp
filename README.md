@@ -13,7 +13,7 @@ pip install rag-developer-kit     # Python 3.13; installs the `ragdev` command
 
 The full service (sign-in, databases and the web pages) runs in Docker; the
 quick start below sets it all up with one command. A prebuilt image of the app is
-on Docker Hub as `DOCKERHUB_USER/rag-developer-kit`.
+on Docker Hub as [`dev763/rag-developer-kit`](https://hub.docker.com/r/dev763/rag-developer-kit).
 
 The project was called GraphMind before its first release; some commands, files
 and settings still use that name.
