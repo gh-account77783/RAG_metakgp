@@ -102,8 +102,7 @@ class ProjectLayoutTests(unittest.TestCase):
         for relative in (
             "README.md", "documentation/ARCHITECTURE.md", "documentation/AUTH_AND_MCP.md",
             "documentation/DEPENDENCIES.md", "config/.env.example", "config/graphmind.example.toml",
-            "config/constraints/core-py313.txt", "legacy/Crawler/cleaned_wiki.jsonl",
-            "legacy/entrypoints/app.py", "legacy/entrypoints/mcp_server.py",
+            "config/constraints/core-py313.txt",
             "tools/evaluation/p4-evaluate.ps1", "deploy/legacy/deploy.sh",
         ):
             with self.subTest(relative=relative):
