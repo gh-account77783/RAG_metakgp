@@ -6,8 +6,8 @@ build-backend = "setuptools.build_meta"
 name = "rag-developer-kit"
 version = "0.1.0"
 description = "Self-hosted RAG developer kit: answers from your documents with exact citations, a fact graph, REST API and MCP"
-license = "AGPL-3.0-only"
-license-files = ["LICENSE"]
+license = "AGPL-3.0-only OR LicenseRef-Commercial"
+license-files = ["LICENSE", "LICENSING.md"]
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.13,<3.14"
 dependencies = [

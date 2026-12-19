@@ -542,4 +542,8 @@ Keep source modules small and side-effect free where possible, keep generated st
 
 ## Licence
 
-The server is licensed under the [GNU Affero General Public License v3.0](LICENSE).
+Copyright 2026 Gaurav Gupta. The server is dual-licensed: under the
+[GNU Affero General Public License v3.0](LICENSE), or under a commercial licence.
+Commercial licences are available; terms on request from
+gauravgupta.next@gmail.com. The Python client and the examples are under the
+[Apache License 2.0](clients/python/LICENSE). See [LICENSING.md](LICENSING.md).
