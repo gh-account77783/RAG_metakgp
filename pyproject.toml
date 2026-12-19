@@ -3,9 +3,11 @@ requires = ["setuptools==80.9.0", "wheel==0.45.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "graphmind-rag-mcp"
+name = "rag-developer-kit"
 version = "0.1.0"
-description = "Self-hosted document RAG foundation with vector and document-graph retrieval"
+description = "Self-hosted RAG developer kit: answers from your documents with exact citations, a fact graph, REST API and MCP"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
 readme = { file = "README.md", content-type = "text/markdown" }
 requires-python = ">=3.13,<3.14"
 dependencies = [
@@ -30,6 +32,7 @@ pages = ["pillow==13.0.0", "pypdfium2==5.14.0"]
 rerank = ["sentence-transformers==6.1.0", "torch==2.14.1"]
 
 [project.scripts]
+ragdev = "graphmind.cli:main"
 graphmind = "graphmind.cli:main"
 
 [tool.setuptools]

@@ -214,7 +214,7 @@ lxml, pyarrow), model/embedding clients (`ollama`, sentence-transformers), legac
 RAG orchestration (LangChain, LangGraph, NetworkX), Streamlit UI, FastAPI/Uvicorn,
 MCP, JOSE, and supporting packages.
 
-Those entries are not dependencies of the `graphmind-rag-mcp` wheel and are not a
+Those entries are not dependencies of the `rag-developer-kit` wheel and are not a
 release lock. P4 may promote only the model and embedding dependencies actually
 used by the accepted implementation. P5/P6 do the same for browser, account,
 OAuth, and MCP dependencies. The crawler and MetaKGP corpus remain test and

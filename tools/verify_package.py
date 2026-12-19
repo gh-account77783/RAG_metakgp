@@ -71,7 +71,7 @@ def inspect_archive(path: Path) -> None:
     if path.suffix == ".whl":
         with zipfile.ZipFile(path) as archive:
             names = archive.namelist()
-        allowed = ("graphmind/", "graphmind_rag_mcp-0.1.0.dist-info/", "graphmind_rag_mcp-0.1.0.data/data/share/graphmind/")
+        allowed = ("graphmind/", "rag_developer_kit-0.1.0.dist-info/", "rag_developer_kit-0.1.0.data/data/share/graphmind/")
         if not all(name.startswith(allowed) for name in names):
             raise RuntimeError("Wheel contains files outside the explicit package/operator allowlist")
         for required in (
@@ -97,7 +97,7 @@ def inspect_archive(path: Path) -> None:
         for name in names:
             relative = "/".join(name.split("/")[1:])
             allowed = relative in BUILD_FILES or relative in {"PKG-INFO", "setup.cfg"}
-            allowed |= relative.startswith("src/graphmind/") or relative.startswith("src/graphmind_rag_mcp.egg-info/")
+            allowed |= relative.startswith("src/graphmind/") or relative.startswith("src/rag_developer_kit.egg-info/")
             if not allowed:
                 raise RuntimeError(f"Source archive contains non-allowlisted file: {relative}")
     forbidden = ("__pycache__", ".pyc", ".pyo", "/.env", "/docs/", "/legacy/", "/Crawler/", "/VectorStore/")

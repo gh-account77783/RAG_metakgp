@@ -10,7 +10,6 @@ __pycache__/
 *.py[cod]
 
 # Licensing drafts are deferred until the final release.
-/LICENSE
 /LICENSING.md
 /CLA.md
 /CONTRIBUTING.md

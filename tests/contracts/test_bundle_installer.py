@@ -50,7 +50,7 @@ class BundleInstallerTests(unittest.TestCase):
         python=environment/('Scripts/python.exe' if sys.platform=='win32' else 'bin/python')
         if sys.platform!='win32':self.assertTrue(python.is_symlink())
         actual=subprocess.run([str(python),'-I','-B','-c',
-            f"import sys,importlib.metadata;assert sys.prefix=={str(environment)!r};print(importlib.metadata.version('graphmind-rag-mcp'))"],
+            f"import sys,importlib.metadata;assert sys.prefix=={str(environment)!r};print(importlib.metadata.version('rag-developer-kit'))"],
             capture_output=True,text=True,check=True)
         self.assertEqual(actual.stdout.strip(),'1.0')
         self.assertNotEqual(subprocess.run(command,capture_output=True).returncode,0)

@@ -1,6 +1,22 @@
-# GraphMind
+# RAG Developer Kit
 
-GraphMind is a self-hosted document RAG service backed by Chroma and a Neo4j document-reference graph. The installable package provides five-format ingestion, local/hosted answers, authenticated browser reading and remote MCP. One Keycloak authority, active-account checks and a shared reader service protect both interfaces.
+RAG Developer Kit is a self-hosted RAG service for developers: upload your
+documents, then ask questions over a REST API or MCP and get answers with the
+exact document and page each sentence comes from. It searches by words, by
+meaning and through a graph of facts read from your documents, and works with any
+OpenAI-compatible model service or a model on your own computer. Each app sees
+only its own documents.
+
+```sh
+pip install rag-developer-kit     # Python 3.13; installs the `ragdev` command
+```
+
+The full service (sign-in, databases and the web pages) runs in Docker; the
+quick start below sets it all up with one command. A prebuilt image of the app is
+on Docker Hub as `DOCKERHUB_USER/rag-developer-kit`.
+
+The project was called GraphMind before its first release; some commands, files
+and settings still use that name.
 
 ## Quick start
 
@@ -523,3 +539,7 @@ Keep source modules small and side-effect free where possible, keep generated st
 ```python
 {"answer": str, "path": list[str], "knowledge": str, "verification": dict}
 ```
+
+## Licence
+
+The server is licensed under the [GNU Affero General Public License v3.0](LICENSE).

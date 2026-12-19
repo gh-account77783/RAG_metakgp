@@ -39,7 +39,7 @@ To resolve a new bundle directly from the built package and constraints, use a
 new destination directory:
 
 ```console
-python tools/release_bundle.py collect /private/candidate --project-wheel /private/graphmind_rag_mcp-0.1.0-py3-none-any.whl --extra test --constraint config/constraints/core-py313.txt --constraint config/constraints/linux-py313.txt
+python tools/release_bundle.py collect /private/candidate --project-wheel /private/rag_developer_kit-0.1.0-py3-none-any.whl --extra test --constraint config/constraints/core-py313.txt --constraint config/constraints/linux-py313.txt
 ```
 
 Collection permits wheels only and uses the official PyPI index in pip's isolated

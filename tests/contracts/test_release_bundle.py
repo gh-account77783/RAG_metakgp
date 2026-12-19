@@ -51,7 +51,7 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertTrue(receipt["pip_check"])
         executable = environment / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
         result = subprocess.run([str(executable), "-I", "-c",
-                                 "import importlib.metadata; print(importlib.metadata.version('graphmind-rag-mcp'))"],
+                                 "import importlib.metadata; print(importlib.metadata.version('rag-developer-kit'))"],
                                 check=True, capture_output=True, text=True)
         self.assertEqual(result.stdout.strip(), "1.0")
         self.assertEqual(json.loads((environment / "bundle-install.json").read_text()), receipt)
@@ -104,7 +104,7 @@ class ReleaseBundleTests(unittest.TestCase):
         self.assertFalse((environment / "bundle-install.json").exists())
 
     def project(self, **kwargs):
-        return self.wheel("graphmind_rag_mcp", **kwargs)
+        return self.wheel("rag_developer_kit", **kwargs)
 
     def test_freeze_complete_marked_extra_closure_and_preserve_notices(self):
         self.project(dependencies=('base>=1', 'optional[detail]>=1; extra == "tree"',
@@ -198,7 +198,7 @@ class ReleaseBundleTests(unittest.TestCase):
     def test_unsafe_upstream_notice_path_cannot_escape_bundle(self):
         path = self.project()
         with zipfile.ZipFile(path, "a") as archive:
-            archive.writestr("graphmind_rag_mcp-1.0.dist-info/licenses/../../escaped", "unsafe")
+            archive.writestr("rag_developer_kit-1.0.dist-info/licenses/../../escaped", "unsafe")
         with self.assertRaisesRegex(ValueError, "Unsafe notice"):
             freeze(self.bundle)
         self.assertFalse((self.bundle / "manifest.json").exists())

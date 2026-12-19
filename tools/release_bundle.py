@@ -22,7 +22,7 @@ except ModuleNotFoundError:
     from bundle_installer import digest, native_target, pip_environment, lock_text, install_verified, verify_installer, verify_notices, bundle_file, reject_revoked_wheel
 
 
-PROJECT = "graphmind-rag-mcp"
+PROJECT = "rag-developer-kit"
 
 
 def wheel_record(path: Path) -> dict:

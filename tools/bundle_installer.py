@@ -120,7 +120,7 @@ def verify_approved(bundle: Path, manifest_sha256: str) -> dict:
         if path.stat().st_size!=item['size'] or digest(path)!=item['sha256']:
             raise ValueError('Wheel inventory or bytes changed')
         filenames.add(filename);names.add(item['name'])
-    if 'graphmind-rag-mcp' not in names or {p.name for p in (bundle/'wheelhouse').iterdir()}!=filenames:
+    if 'rag-developer-kit' not in names or {p.name for p in (bundle/'wheelhouse').iterdir()}!=filenames:
         raise ValueError('Wheel inventory is incomplete or contains extra files')
     lock=bundle_file(bundle,'requirements.lock')
     if digest(lock)!=manifest['lock_sha256'] or lock.read_bytes()!=lock_text(records).encode('utf-8'):
